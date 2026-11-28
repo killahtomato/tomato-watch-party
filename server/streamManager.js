@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
-import { mkdirSync, existsSync, readFileSync, writeFileSync, statfsSync, renameSync, unlinkSync } from 'fs';
+import { mkdirSync, existsSync, readFileSync, writeFileSync, statfsSync, renameSync, unlinkSync, rmSync, statSync } from 'fs';
 import { readdir, stat, copyFile } from 'fs/promises';
 import { join, dirname, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
@@ -317,11 +317,43 @@ function describeFFmpegFailure(code, stderr) {
 }
 
 function saveMeta(streamPath, sourceStat, complete = false) {
-  writeFileSync(getMetaPath(streamPath), JSON.stringify({
+  const metaPath = getMetaPath(streamPath);
+  const tmpPath = `${metaPath}.tmp`;
+  writeFileSync(tmpPath, JSON.stringify({
     sourceSize: sourceStat.size,
     sourceMtime: sourceStat.mtimeMs,
     complete,
   }));
+  renameSync(tmpPath, metaPath);
+}
+
+export function clearDerivatives(movieName) {
+  if (!isSafeName(movieName)) return;
+  for (const sub of ['_audio', '_subs', '_remux']) {
+    const dir = safeJoin(STREAM_DIR, sub, movieName);
+    if (!existsSync(dir)) continue;
+    try {
+      rmSync(dir, { recursive: true, force: true });
+      logger.info(`Cleared derived cache: ${sub}/${movieName}`);
+    } catch (err) {
+      logger.warn(`Failed to clear ${sub}/${movieName}: ${err.message}`);
+    }
+  }
+}
+
+export function isStreamReady(movieName, quality) {
+  try {
+    const streamPath = getStreamPath(movieName, quality);
+    if (!existsSync(streamPath)) return false;
+    const meta = getMeta(streamPath);
+    if (!meta || !meta.complete) return false;
+    const sourcePath = join(MOVIE_DIR, movieName);
+    if (!existsSync(sourcePath)) return true;
+    const sourceStat = statSync(sourcePath);
+    return meta.sourceSize === sourceStat.size && meta.sourceMtime === sourceStat.mtimeMs;
+  } catch {
+    return false;
+  }
 }
 
 function isCacheValid(streamPath, sourceStat) {
@@ -648,6 +680,7 @@ export async function playMovie(movieName, quality) {
 
   if (await isBrowserCompatible(moviePath)) {
     ensureDiskSpace(sourceStat.size * 1.1);
+    clearDerivatives(movieName);
     logger.info(`Direct copy: ${movieName} (${effectiveQuality})`);
     const copyTmpPath = `${streamPath}.tmp-copy-${++transcodeSeq}.mp4`;
     try { unlinkSync(copyTmpPath); } catch {}
@@ -668,6 +701,7 @@ export async function playMovie(movieName, quality) {
   }
 
   ensureDiskSpace(await estimateQualityBytes(effectiveQuality, totalDuration, moviePath));
+  clearDerivatives(movieName);
   logger.info(`Transcoding: ${movieName} (${effectiveQuality})`);
 
   saveMeta(streamPath, sourceStat, false);
@@ -797,6 +831,7 @@ export async function seekPlayback(time) {
 }
 
 export function endPlayback() {
+  stopTranscoding();
   currentMovie = null;
   resetPlaybackState();
   return getPlaybackState();
@@ -928,6 +963,7 @@ export async function initCache() {
         try { unlinkSync(streamPath); } catch {}
         try { unlinkSync(getMetaPath(streamPath)); } catch {}
         logger.warn(`Invalid cache removed: ${dir}/${preset.quality}`);
+        clearDerivatives(dir);
         continue;
       }
 

@@ -13,6 +13,7 @@ import {
   getStreamDir,
   getStreamPath,
   getAvailableMasterQuality,
+  isStreamReady,
   ensureAudioTrack,
   initCache,
   remuxForTracks,
@@ -199,18 +200,17 @@ app.use('/stream', (req, res, next) => {
     return res.status(404).end();
   }
 
-  if (!existsSync(requestedPath)) {
-    try {
-      const fallbackPath = getStreamPath(movieName, '1080p');
-      if (existsSync(fallbackPath)) {
-        logger.debug(`Fallback: ${quality} -> 1080p for ${movieName}`);
-        return res.sendFile(fallbackPath);
-      }
-    } catch {}
-    return res.status(404).end();
+  if (isStreamReady(movieName, quality)) {
+    return next();
   }
 
-  next();
+  try {
+    if (isStreamReady(movieName, '1080p')) {
+      logger.debug(`Fallback: ${quality} -> 1080p for ${movieName}`);
+      return res.sendFile(getStreamPath(movieName, '1080p'));
+    }
+  } catch {}
+  return res.status(404).end();
 });
 
 app.use('/stream', express.static(getStreamDir()));

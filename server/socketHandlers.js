@@ -482,7 +482,8 @@ export function setupSocketHandlers(io) {
           if (profile) setWebSkip(profile);
         }
         logger.info(`Host playing web stream: ${state.web?.title ?? ''}`);
-        broadcastToRoom(io, 'movie', 'web:playbackUpdate', getWebState(), true);
+        broadcastToRoom(io, 'movie', 'playbackUpdate', getPlaybackState(), true);
+        broadcastToRoom(io, 'movie', 'web:playbackUpdate', { ...getWebState(), stopped: true }, true);
         callback?.({ success: true, state: getWebState() });
       } catch (err) {
         callback?.({ error: err.message });
