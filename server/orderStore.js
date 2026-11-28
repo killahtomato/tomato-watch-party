@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'fs';
 import { join } from 'path';
 import { getDataDir, isSafeName } from './streamManager.js';
 import { logger } from './logger.js';
@@ -35,7 +35,9 @@ export function setOrder(room, names) {
 
   try {
     mkdirSync(getDataDir(), { recursive: true });
-    writeFileSync(ORDER_FILE, JSON.stringify(store, null, 2));
+    const tmpPath = `${ORDER_FILE}.tmp-${process.pid}`;
+    writeFileSync(tmpPath, JSON.stringify(store, null, 2));
+    renameSync(tmpPath, ORDER_FILE);
   } catch (err) {
     logger.error(`Failed to save playback order: ${err.message}`);
     throw err;

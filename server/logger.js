@@ -11,6 +11,12 @@ const LOG_FILE = process.env.LOG_FILE || join(__dirname, '..', 'server.log');
 mkdirSync(dirname(LOG_FILE), { recursive: true });
 const stream = createWriteStream(LOG_FILE, { flags: 'a' });
 
+stream.on('error', (err) => {
+  try {
+    console.error(`[logger] failed to write log: ${err.message}`);
+  } catch {}
+});
+
 function timestamp() {
   return new Date().toISOString();
 }

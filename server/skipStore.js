@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'fs';
 import { join } from 'path';
 import { getDataDir } from './streamManager.js';
 import { logger } from './logger.js';
@@ -18,7 +18,9 @@ function readStore() {
 
 function writeStore(store) {
   mkdirSync(getDataDir(), { recursive: true });
-  writeFileSync(SKIP_FILE, JSON.stringify(store, null, 2));
+  const tmpPath = `${SKIP_FILE}.tmp-${process.pid}`;
+  writeFileSync(tmpPath, JSON.stringify(store, null, 2));
+  renameSync(tmpPath, SKIP_FILE);
 }
 
 function normalizeSegment(segment) {
