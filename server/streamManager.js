@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
-import { mkdirSync, existsSync, readFileSync, writeFileSync, statfsSync, renameSync, unlinkSync, rmSync, statSync } from 'fs';
+import { mkdirSync, existsSync, readFileSync, readdirSync, writeFileSync, statfsSync, renameSync, unlinkSync, rmSync, statSync } from 'fs';
 import { readdir, stat, copyFile } from 'fs/promises';
 import { join, dirname, resolve, sep, isAbsolute } from 'path';
 import { fileURLToPath } from 'url';
@@ -67,6 +67,30 @@ export function isSafeName(name) {
     !name.includes('\\') &&
     !name.includes('\0')
   );
+}
+
+export function isSafeMovieId(movieName) {
+  if (typeof movieName !== 'string' || movieName.length === 0) return false;
+  if (movieName.includes('\\') || movieName.includes('\0')) return false;
+  if (movieName.startsWith('/') || /^[A-Za-z]:/.test(movieName)) return false;
+  const normalized = resolve(MOVIE_DIR, movieName);
+  if (normalized !== MOVIE_DIR && !normalized.startsWith(MOVIE_DIR + sep)) return false;
+  return movieName.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..');
+}
+
+export function movieKey(movieName) {
+  return String(movieName).replace(/[\\/]+/g, '+');
+}
+
+export function decodeMovieToken(token) {
+  if (typeof token !== 'string' || !token.startsWith('m_')) return null;
+  const base64 = token.slice(2).replace(/-/g, '+').replace(/_/g, '/');
+  try {
+    const decoded = Buffer.from(base64, 'base64').toString('utf8');
+    return decoded.length > 0 ? decoded : null;
+  } catch {
+    return null;
+  }
 }
 
 export function safeJoin(base, ...parts) {
@@ -253,7 +277,7 @@ export async function probeAudioTrackCount(movieName, quality) {
 
 export async function ensureAudioTrack(movieName, quality, index) {
   const src = getStreamPath(movieName, quality);
-  const outDir = safeJoin(STREAM_DIR, '_audio', movieName, quality);
+  const outDir = safeJoin(STREAM_DIR, '_audio', movieKey(movieName), quality);
   const outPath = safeJoin(outDir, `track_${index}.m4a`);
   if (existsSync(outPath)) return outPath;
   if (audioExtractInflight.has(outPath)) return audioExtractInflight.get(outPath);
@@ -331,9 +355,10 @@ function saveMeta(streamPath, sourceStat, complete = false) {
 }
 
 export function clearDerivatives(movieName) {
-  if (!isSafeName(movieName)) return;
+  if (!isSafeMovieId(movieName)) return;
+  const key = movieKey(movieName);
   for (const sub of ['_audio', '_subs', '_remux']) {
-    const dir = safeJoin(STREAM_DIR, sub, movieName);
+    const dir = safeJoin(STREAM_DIR, sub, key);
     if (!existsSync(dir)) continue;
     try {
       rmSync(dir, { recursive: true, force: true });
@@ -366,9 +391,9 @@ function isCacheValid(streamPath, sourceStat) {
 }
 
 export function getStreamPath(movieName, quality) {
-  if (!isSafeName(movieName)) throw new Error('Invalid movie name');
+  if (!isSafeMovieId(movieName)) throw new Error('Invalid movie name');
   if (!isValidQuality(quality)) throw new Error('Invalid quality');
-  return safeJoin(STREAM_DIR, movieName, quality + '.mp4');
+  return safeJoin(STREAM_DIR, movieKey(movieName), quality + '.mp4');
 }
 
 export function getAvailableMasterQuality(movieName, preferredQuality) {
@@ -382,8 +407,8 @@ export function getAvailableMasterQuality(movieName, preferredQuality) {
 
 export function getStreamDir(movieName) {
   if (movieName) {
-    if (!isSafeName(movieName)) throw new Error('Invalid movie name');
-    const dir = safeJoin(STREAM_DIR, movieName);
+    if (!isSafeMovieId(movieName)) throw new Error('Invalid movie name');
+    const dir = safeJoin(STREAM_DIR, movieKey(movieName));
     if (!existsSync(dir)) {
       mkdirSync(dir, { recursive: true });
     }
@@ -397,10 +422,10 @@ const PREWARM_REMUX = ['1', 'true', 'yes', 'on'].includes(String(process.env.PRE
 const remuxInflight = new Map();
 
 export function getRemuxPath(movieName, quality, audioIdx, subIdx) {
-  if (!isSafeName(movieName)) throw new Error('Invalid movie name');
+  if (!isSafeMovieId(movieName)) throw new Error('Invalid movie name');
   if (!isValidQuality(quality)) throw new Error('Invalid quality');
   if (!Number.isInteger(audioIdx) || !Number.isInteger(subIdx)) throw new Error('Invalid track index');
-  return safeJoin(REMUX_DIR, movieName, quality, `a${audioIdx}_s${subIdx}.mp4`);
+  return safeJoin(REMUX_DIR, movieKey(movieName), quality, `a${audioIdx}_s${subIdx}.mp4`);
 }
 
 export async function remuxForTracks(movieName, quality, audioIdx, subIdx) {
@@ -575,44 +600,110 @@ export function getDataDir() {
   return DATA_DIR;
 }
 
-export async function getMovieList() {
+function isVideoFileName(name) {
+  const ext = name.lastIndexOf('.') > 0 ? name.slice(name.lastIndexOf('.')).toLowerCase() : '';
+  return VIDEO_EXTENSIONS.includes(ext);
+}
+
+function prettyName(name) {
+  const ext = name.lastIndexOf('.') > 0 ? name.slice(name.lastIndexOf('.')).toLowerCase() : '';
+  return name.replace(ext, '').replace(/[._-]/g, ' ');
+}
+
+function countVideosRecursive(dir, depth = 0) {
+  if (depth > 6) return 0;
+  let count = 0;
+  let entries;
   try {
-    const files = await readdir(MOVIE_DIR);
-    const movies = [];
-
-    for (const file of files) {
-      const ext = file.lastIndexOf('.') > 0 ? file.slice(file.lastIndexOf('.')).toLowerCase() : '';
-      if (!VIDEO_EXTENSIONS.includes(ext)) continue;
-
-      const filePath = join(MOVIE_DIR, file);
-      const fileStat = await stat(filePath);
-
-      let duration = null;
-      try {
-        const { stdout } = await execFileAsync(
-          'ffprobe',
-          ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', filePath]
-        );
-        duration = Math.round(parseFloat(stdout.trim()));
-      } catch {}
-
-      const isCached = existsSync(getStreamPath(file, DEFAULT_QUALITY)) &&
-        isCacheValid(getStreamPath(file, DEFAULT_QUALITY), fileStat);
-
-      movies.push({
-        name: file,
-        displayName: file.replace(ext, '').replace(/[._-]/g, ' '),
-        size: fileStat.size,
-        duration,
-        cached: isCached,
-        qualities: QUALITY_PRESETS.map(q => q.quality),
-      });
-    }
-
-    return movies.sort((a, b) => a.displayName.localeCompare(b.displayName));
+    entries = readdirSync(dir, { withFileTypes: true });
   } catch {
-    return [];
+    return 0;
   }
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue;
+    const child = join(dir, entry.name);
+    if (entry.isDirectory()) count += countVideosRecursive(child, depth + 1);
+    else if (entry.isFile() && isVideoFileName(entry.name)) count += 1;
+  }
+  return count;
+}
+
+async function buildMovieEntry(filePath, id) {
+  let duration = null;
+  try {
+    const { stdout } = await execFileAsync(
+      'ffprobe',
+      ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', filePath]
+    );
+    duration = Math.round(parseFloat(stdout.trim()));
+  } catch {}
+
+  let fileStat;
+  try {
+    fileStat = await stat(filePath);
+  } catch {
+    fileStat = { size: 0, mtimeMs: 0 };
+  }
+
+  const streamPath = getStreamPath(id, DEFAULT_QUALITY);
+  const isCached = existsSync(streamPath) && isCacheValid(streamPath, fileStat);
+
+  return {
+    name: id,
+    displayName: prettyName(id.split('/').pop()),
+    size: fileStat.size,
+    duration,
+    cached: isCached,
+    qualities: QUALITY_PRESETS.map(q => q.quality),
+  };
+}
+
+export async function listMovieDir(relativeDir = '') {
+  const dirPath = relativeDir ? safeJoin(MOVIE_DIR, relativeDir) : MOVIE_DIR;
+  let entries;
+  try {
+    entries = await readdir(dirPath, { withFileTypes: true });
+  } catch {
+    return { dir: relativeDir || '', folders: [], movies: [] };
+  }
+
+  const folders = [];
+  const movies = [];
+
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue;
+    const child = join(dirPath, entry.name);
+    const childPath = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      const count = countVideosRecursive(child);
+      if (count > 0) {
+        folders.push({
+          name: entry.name,
+          path: childPath,
+          displayName: entry.name.replace(/[._-]/g, ' '),
+          count,
+        });
+      }
+    } else if (entry.isFile() && isVideoFileName(entry.name)) {
+      movies.push(await buildMovieEntry(child, childPath));
+    }
+  }
+
+  folders.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  movies.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  return { dir: relativeDir || '', folders, movies };
+}
+
+export async function getMovieList() {
+  return (await listMovieDir('')).movies;
+}
+
+export async function browseMovies(relativeDir = '') {
+  if (typeof relativeDir !== 'string' || relativeDir.length > 2000) {
+    throw new Error('Invalid directory');
+  }
+  if (relativeDir) safeJoin(MOVIE_DIR, relativeDir);
+  return listMovieDir(relativeDir);
 }
 
 export function getPlaybackState() {
@@ -648,9 +739,9 @@ export function getCurrentMovie() {
 }
 
 export async function playMovie(movieName, quality) {
-  if (!isSafeName(movieName)) throw new Error('Invalid movie name');
+  if (!isSafeMovieId(movieName)) throw new Error('Invalid movie name');
   if (!isValidQuality(quality || DEFAULT_QUALITY)) throw new Error('Invalid quality');
-  const moviePath = join(MOVIE_DIR, movieName);
+  const moviePath = safeJoin(MOVIE_DIR, movieName);
   if (!existsSync(moviePath)) {
     throw new Error('Movie not found');
   }

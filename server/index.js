@@ -8,6 +8,10 @@ import { setupSocketHandlers } from './socketHandlers.js';
 import { authenticateHost, verifyHostPassword } from './auth.js';
 import {
   getMovieList,
+  browseMovies,
+  isSafeMovieId,
+  decodeMovieToken,
+  movieKey,
   getMovieDir,
   getMusicDir,
   getStreamDir,
@@ -190,7 +194,7 @@ app.use('/stream', (req, res, next) => {
   const match = path.match(/^\/([^/]+)\/(1080p|720p|480p)\.mp4$/);
   if (!match) return res.status(404).end();
 
-  const movieName = match[1];
+  const movieName = decodeMovieToken(match[1]) || match[1];
   const quality = match[2];
 
   let requestedPath;
@@ -201,7 +205,7 @@ app.use('/stream', (req, res, next) => {
   }
 
   if (isStreamReady(movieName, quality)) {
-    return next();
+    return res.sendFile(requestedPath);
   }
 
   try {
@@ -217,6 +221,15 @@ app.use('/stream', express.static(getStreamDir()));
 
 app.get('/api/movies', async (req, res) => {
   res.json(await getMovieList());
+});
+
+app.get('/api/movies/browse', async (req, res) => {
+  try {
+    const dir = typeof req.query.dir === 'string' ? req.query.dir : '';
+    res.json(await browseMovies(dir));
+  } catch {
+    res.status(400).json({ error: 'Invalid directory' });
+  }
 });
 
 app.post('/api/host/login', (req, res) => {
@@ -294,11 +307,11 @@ setupSocketHandlers(io);
 app.get('/api/movie/:name/tracks', async (req, res) => {
   let movieName;
   try {
-    movieName = decodeURIComponent(req.params.name);
+    movieName = decodeMovieToken(req.params.name) || req.params.name;
   } catch {
     return res.status(400).json({ error: 'Invalid movie name' });
   }
-  if (!isSafeName(movieName)) return res.status(400).json({ error: 'Invalid movie name' });
+  if (!isSafeMovieId(movieName)) return res.status(400).json({ error: 'Invalid movie name' });
 
   const moviePath = safeJoin(getMovieDir(), movieName);
   if (!existsSync(moviePath)) return res.status(404).json({ error: 'Not found' });
@@ -323,12 +336,12 @@ app.get('/api/movie/:name/tracks', async (req, res) => {
 app.get('/api/stream-file/:movie/:quality', async (req, res) => {
   let movieName;
   try {
-    movieName = decodeURIComponent(req.params.movie);
+    movieName = decodeMovieToken(req.params.movie) || req.params.movie;
   } catch {
     return res.status(400).json({ error: 'Invalid movie name' });
   }
   const quality = req.params.quality || '1080p';
-  if (!isSafeName(movieName)) return res.status(400).json({ error: 'Invalid movie name' });
+  if (!isSafeMovieId(movieName)) return res.status(400).json({ error: 'Invalid movie name' });
   if (!isValidQuality(quality)) return res.status(400).json({ error: 'Invalid quality' });
 
   const audioIdx = parseInt(req.query.audio) || 0;
@@ -375,19 +388,19 @@ function waitForFile(path, timeout = 1800000) {
 app.get('/api/audio/:movie/:quality/:index', async (req, res) => {
   let movieName;
   try {
-    movieName = decodeURIComponent(req.params.movie);
+    movieName = decodeMovieToken(req.params.movie) || req.params.movie;
   } catch {
     return res.status(400).json({ error: 'Invalid movie name' });
   }
   const quality = req.params.quality;
   const index = parseInt(req.params.index);
 
-  if (!isSafeName(movieName)) return res.status(400).json({ error: 'Invalid movie name' });
+  if (!isSafeMovieId(movieName)) return res.status(400).json({ error: 'Invalid movie name' });
   if (!isValidQuality(quality)) return res.status(400).json({ error: 'Invalid quality' });
   if (!Number.isInteger(index) || index < 0) return res.status(400).json({ error: 'Invalid track index' });
 
   const sourceQuality = getAvailableMasterQuality(movieName, quality) || quality;
-  const outDir = safeJoin(AUDIO_EXTRACT_DIR, movieName, sourceQuality);
+  const outDir = safeJoin(AUDIO_EXTRACT_DIR, movieKey(movieName), sourceQuality);
   const outPath = safeJoin(outDir, `track_${index}.m4a`);
 
   if (!existsSync(outPath)) {
@@ -406,19 +419,19 @@ app.get('/api/audio/:movie/:quality/:index', async (req, res) => {
 app.get('/api/subs/:movie/:quality/:index', async (req, res) => {
   let movieName;
   try {
-    movieName = decodeURIComponent(req.params.movie);
+    movieName = decodeMovieToken(req.params.movie) || req.params.movie;
   } catch {
     return res.status(400).json({ error: 'Invalid movie name' });
   }
   const quality = req.params.quality;
   const index = parseInt(req.params.index);
 
-  if (!isSafeName(movieName)) return res.status(400).json({ error: 'Invalid movie name' });
+  if (!isSafeMovieId(movieName)) return res.status(400).json({ error: 'Invalid movie name' });
   if (!isValidQuality(quality)) return res.status(400).json({ error: 'Invalid quality' });
   if (!Number.isInteger(index) || index < 0) return res.status(400).json({ error: 'Invalid track index' });
 
   const sourceQuality = getAvailableMasterQuality(movieName, quality) || quality;
-  const outDir = safeJoin(SUB_EXTRACT_DIR, movieName, sourceQuality);
+  const outDir = safeJoin(SUB_EXTRACT_DIR, movieKey(movieName), sourceQuality);
   const outPath = safeJoin(outDir, `track_${index}.vtt`);
 
   if (!existsSync(outPath)) {

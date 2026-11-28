@@ -410,7 +410,7 @@ export default function App() {
         )}
         {currentRoom === 'movie' && !webState?.web && sessionData?.playbackState?.movie && (
           <div className="now-playing-banner">
-            <strong>{sessionData.playbackState.movie.replace(/\.[^.]+$/, '')}</strong>
+            <strong>{sessionData.playbackState.movie.split('/').pop().replace(/\.[^.]+$/, '')}</strong>
           </div>
         )}
         {currentRoom === 'dj' && (

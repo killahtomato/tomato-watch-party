@@ -768,6 +768,42 @@ video::media-controls { display: none !important; }
   background: rgba(255, 68, 68, 0.1);
 }
 
+.movie-breadcrumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.movie-crumb {
+  background: transparent;
+  border: 0;
+  padding: 2px 4px;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.movie-crumb:hover {
+  text-decoration: underline;
+}
+
+.movie-crumb-sep {
+  color: var(--text-dim);
+}
+
+.movie-folder .movie-folder-icon {
+  margin-right: 4px;
+}
+
+.movie-count {
+  margin-left: auto;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
 .duration {
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;

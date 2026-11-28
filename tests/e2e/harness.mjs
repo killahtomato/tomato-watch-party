@@ -1,5 +1,5 @@
 import { execFile } from 'child_process';
-import { mkdtempSync, mkdirSync, existsSync, writeFileSync, readFileSync } from 'fs';
+import { mkdtempSync, mkdirSync, existsSync, writeFileSync, readFileSync, copyFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -64,6 +64,12 @@ export async function makeFixtures(dirs) {
   }
   if (!existsSync(musicPath)) {
     await run('ffmpeg', ['-y', '-f', 'lavfi', '-i', 'sine=frequency=660:duration=20', musicPath]);
+  }
+
+  const seriesDir = join(dirs.movies, 'Series');
+  mkdirSync(seriesDir, { recursive: true });
+  if (!existsSync(join(seriesDir, 'episode.mp4'))) {
+    copyFileSync(moviePath, join(seriesDir, 'episode.mp4'));
   }
   return { moviePath, musicPath };
 }

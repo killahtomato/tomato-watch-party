@@ -108,7 +108,7 @@ export default function HostControls({ emit, on, playbackPercent, seekRef, playR
 
       {playbackState?.movie && (
         <div className="now-playing">
-          <span className="host-movie-title">{playbackState.movie.replace(/\.[^.]+$/, '')}</span>
+          <span className="host-movie-title">{playbackState.movie.split('/').pop().replace(/\.[^.]+$/, '')}</span>
           <span className="time">{formatTime((playbackPercent / 100) * movieDuration)} / {formatTime(movieDuration)}</span>
         </div>
       )}

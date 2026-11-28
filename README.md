@@ -75,6 +75,7 @@ Launcher examples:
 - **Host badge** — the host is marked with a 👑 in chat and the viewer list
 - **Fullscreen** — Double-click video
 - **Smart skip intros/credits** — exact opening/ending intervals from hianime (or AniSkip as a fallback), with host skip buttons, manual markers, and series profiles
+- **Movie library folders** — folders are listed with video counts; click to browse, use the breadcrumb to go back. Movies inside folders play like top-level ones.
 - **Persistent cache** — Transcoded files cached across restarts
 
 ## Settings

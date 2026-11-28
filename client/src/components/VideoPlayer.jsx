@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import ThrowButton from './ThrowButton.jsx';
 import { useSettings } from '../hooks/useSettings.js';
 import { updateSettings } from '../utils/settings.js';
+import { encodeMovieToken } from '../utils/movieToken.js';
 
 const QUALITY_PRESETS = ['1080p', '720p', '480p'];
 
@@ -93,13 +94,13 @@ export default function VideoPlayer({ userName, isHost, emit, on, sessionData, o
 
   const streamUrl = useMemo(() => {
     return playbackState.movie && !playbackState.transcoding
-      ? `/stream/${encodeURIComponent(playbackState.movie)}/${currentQuality}.mp4`
+      ? `/stream/${encodeMovieToken(playbackState.movie)}/${currentQuality}.mp4`
       : null;
   }, [playbackState.movie, playbackState.transcoding, currentQuality]);
 
   const audioUrl = useMemo(() => {
     if (!playbackState?.movie || playbackState.transcoding || trackInfo.audio.length === 0) return null;
-    return `/api/audio/${encodeURIComponent(playbackState.movie)}/${currentQuality}/${selectedAudio}`;
+    return `/api/audio/${encodeMovieToken(playbackState.movie)}/${currentQuality}/${selectedAudio}`;
   }, [playbackState?.movie, playbackState.transcoding, currentQuality, trackInfo, selectedAudio]);
 
   const myUserId = sessionData?.userId;
@@ -222,7 +223,7 @@ export default function VideoPlayer({ userName, isHost, emit, on, sessionData, o
   useEffect(() => {
     if (!playbackState?.movie) return;
     const controller = new AbortController();
-    fetch(`/api/movie/${encodeURIComponent(playbackState.movie)}/tracks`, { signal: controller.signal })
+    fetch(`/api/movie/${encodeMovieToken(playbackState.movie)}/tracks`, { signal: controller.signal })
       .then(r => r.json())
       .then(data => {
         setTrackInfo(data);
@@ -323,7 +324,7 @@ export default function VideoPlayer({ userName, isHost, emit, on, sessionData, o
     }
 
     const controller = new AbortController();
-    fetch(`/api/subs/${encodeURIComponent(playbackState.movie)}/${currentQuality}/${selectedSubtitle}`, { signal: controller.signal })
+    fetch(`/api/subs/${encodeMovieToken(playbackState.movie)}/${currentQuality}/${selectedSubtitle}`, { signal: controller.signal })
       .then(r => r.text())
       .then(text => setSubEntries(parseVtt(text)))
       .catch(() => setSubEntries([]));
