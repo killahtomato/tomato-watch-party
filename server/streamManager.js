@@ -2,7 +2,7 @@ import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import { mkdirSync, existsSync, readFileSync, writeFileSync, statfsSync, renameSync, unlinkSync, rmSync, statSync } from 'fs';
 import { readdir, stat, copyFile } from 'fs/promises';
-import { join, dirname, resolve, sep } from 'path';
+import { join, dirname, resolve, sep, isAbsolute } from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { logger } from './logger.js';
@@ -12,10 +12,13 @@ dotenv.config({ path: join(__dirname, '..', '.env') });
 
 const execFileAsync = promisify(execFile);
 
-const MOVIE_DIR = process.env.MOVIE_DIR || './movies';
-const MUSIC_DIR = process.env.MUSIC_DIR || './music';
-const STREAM_DIR = process.env.STREAM_DIR || './streams';
-const DATA_DIR = process.env.DATA_DIR || './data';
+const ROOT_DIR = join(__dirname, '..');
+const resolveDir = (value, fallback) => (value && isAbsolute(value) ? value : join(ROOT_DIR, value || fallback));
+
+const MOVIE_DIR = resolveDir(process.env.MOVIE_DIR, './movies');
+const MUSIC_DIR = resolveDir(process.env.MUSIC_DIR, './music');
+const STREAM_DIR = resolveDir(process.env.STREAM_DIR, './streams');
+const DATA_DIR = resolveDir(process.env.DATA_DIR, './data');
 const HQ_ONLY = !['0', 'false', 'no', 'off'].includes(String(process.env.HQ_ONLY || '').toLowerCase());
 
 export { STREAM_DIR, DATA_DIR };

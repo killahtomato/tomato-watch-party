@@ -18,6 +18,12 @@ services:
       - DATA_DIR=/app/server/data
       - NODE_ENV=production
       - DEBUG=${DEBUG:-0}
+      - HQ_ONLY=${HQ_ONLY:-1}
+      - PREWARM_REMUX=${PREWARM_REMUX:-0}
+      - TRANSCODE_ENCODER=${TRANSCODE_ENCODER:-}
+      - WEB_STREAM_TOKEN_TTL=${WEB_STREAM_TOKEN_TTL:-4h}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-}
+      - LOG_FILE=${LOG_FILE:-/app/server/data/server.log}
       - TOMATOPLAY_ENABLED=${TOMATOPLAY_ENABLED:-1}
       - TOMATOPLAY_BIN=${TOMATOPLAY_BIN:-server/vendor/tomato-play/tomatoplay}
     restart: unless-stopped

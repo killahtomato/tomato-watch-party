@@ -44,3 +44,7 @@ blob-report/
 *.log
 npm-debug.log*
 cloudflared.log
+
+# Runtime PID files
+.twp-server.pid
+.twp-cloudflared.pid

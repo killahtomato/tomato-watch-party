@@ -10,8 +10,9 @@ if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
   echo "Usage: twp-backup [path]"
   echo "  Write a dated backup archive of Tomato Watch Party."
   echo "  Default output: TWP_BACKUP_DIR (or ~/Work/backups)/watch-party-<timestamp>.tar.gz"
-  echo "  Excludes secrets (.env*), dependencies, media, logs, and existing archives."
-  echo "  Includes persistent app state under DATA_DIR (default ./data)."
+  echo "  Excludes secrets, dependencies, media, logs, git history, and existing archives."
+  echo "  Includes the .env example template and persistent app state under DATA_DIR (default ./data)."
+  echo "  If DATA_DIR points outside this project, it is not archived (a warning is printed)."
   exit 0
 fi
 
@@ -21,6 +22,14 @@ PROJECT="$(basename "$PROJECT_DIR")"
 DEFAULT_DIR="${TWP_BACKUP_DIR:-$HOME/Work/backups}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 OUT="${1:-$DEFAULT_DIR/watch-party-$STAMP.tar.gz}"
+
+DATA_DIR="${DATA_DIR:-}"
+if [[ -z "$DATA_DIR" && -f "$PROJECT_DIR/.env" ]]; then
+  DATA_DIR="$(grep -E '^DATA_DIR=' "$PROJECT_DIR/.env" | tail -1 | cut -d= -f2- || true)"
+fi
+if [[ -n "$DATA_DIR" && "$DATA_DIR" != "$PROJECT_DIR"* ]]; then
+  echo "Warning: DATA_DIR ($DATA_DIR) is outside this project and will NOT be archived."
+fi
 
 mkdir -p "$(dirname "$OUT")"
 
@@ -34,9 +43,12 @@ tar -czf "$OUT" -C "$ROOT" \
   --exclude='*.tar.gz' \
   --exclude='*.torrent' \
   --exclude='.env' \
-  --exclude='.env.*' \
+  --exclude='.env.local' \
+  --exclude='.env.production' \
+  --exclude='.env.development' \
+  --exclude='.git' \
   "$PROJECT"
 
 SIZE="$(du -h "$OUT" | cut -f1)"
 echo "Backup written to $OUT ($SIZE)"
-echo "Note: .env is excluded for safety; recreate it when restoring."
+echo "Note: .env is excluded for safety; restore the app and copy .env.example to .env."

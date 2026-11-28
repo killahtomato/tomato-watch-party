@@ -13,6 +13,7 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   globalSetup: './tests/e2e/global-setup.mjs',
+  globalTeardown: './tests/e2e/global-teardown.mjs',
   use: {
     baseURL: 'http://127.0.0.1:3100',
     trace: 'retain-on-failure',
@@ -26,7 +27,7 @@ export default defineConfig({
     cwd: __dirname,
     port: 3100,
     timeout: 120000,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
     env: {
       PORT: '3100',
       HOST_PASSWORD: 'e2e-host-password',

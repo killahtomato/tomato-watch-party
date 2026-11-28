@@ -16,16 +16,20 @@ Switch between rooms instantly. Both rooms keep playing independently.
 ```bash
 # 1. Copy environment file and set strong secrets
 cp .env.example .env
-echo "HOST_PASSWORD=$(openssl rand -base64 24)" >> .env
-echo "JWT_SECRET=$(openssl rand -hex 32)" >> .env
+sed -i "s|^HOST_PASSWORD=$|HOST_PASSWORD=$(openssl rand -base64 24)|" .env
+sed -i "s|^JWT_SECRET=$|JWT_SECRET=$(openssl rand -hex 32)|" .env
 
 # 2. Fetch the tomato-play submodule (web search/streaming)
 git submodule update --init --recursive
 
-# 3. Start the server
+# 3. Install dependencies and build the desktop + mobile apps
+npm run install:all
+npm run build:all
+
+# 4. Start the server
 ./twp-start
 
-# 4. Open in browser
+# 5. Open in browser
 open http://localhost:3000
 ```
 
@@ -194,9 +198,21 @@ Persistent app state lives in `DATA_DIR` (default `./data`): playback order, ski
 ./twp-backup /path/to/out.tar.gz
 ```
 
-- `.env` (and `.env.*`) is **excluded** — recreate secrets when restoring.
-- Dependencies, media, logs, and existing archives are excluded.
-- On startup the server migrates any legacy `streams/order.json` or `streams/skip_profiles.json` into `DATA_DIR`.
+- `.env`, `.env.local`, `.env.production`, and `.env.development` are **excluded**; `.env.example` is included. Recreate secrets when restoring.
+- Dependencies, media, logs, existing archives, and `.git` are excluded.
+- On startup the server migrates legacy `streams/*.json` and `server/data/*.json` state into `DATA_DIR`.
+- If `DATA_DIR` points outside the project, it is **not** archived (a warning is printed).
+
+**Restore:**
+
+```bash
+tar -xzf watch-party-<timestamp>.tar.gz -C /path/to/parent
+cd movie-stream
+cp .env.example .env   # then fill HOST_PASSWORD / JWT_SECRET
+npm run install:all
+npm run build:all
+./twp-start
+```
 
 ## Mobile Site
 

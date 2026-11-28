@@ -2,7 +2,9 @@
 # Start Tomato Watch Party server + Cloudflare Tunnel
 # Usage: ./twp-party [--background]
 
-if [[ "$1" == "--help" || "$1" == "-h" ]]; then
+set -u
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
   echo "Usage: ./twp-party [--background]"
   echo "  Start the Tomato Watch Party server with a Cloudflare Tunnel."
   echo "  --background: daemonize and exit immediately"
@@ -11,52 +13,63 @@ if [[ "$1" == "--help" || "$1" == "-h" ]]; then
 fi
 
 BACKGROUND=false
-if [[ "$1" == "--background" || "$1" == "-b" ]]; then
+if [[ "${1:-}" == "--background" || "${1:-}" == "-b" ]]; then
   BACKGROUND=true
 fi
 
 cd "$(dirname "$0")"
 
-# Check dependencies
+if [[ -f .env ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  . ./.env
+  set +a
+fi
+
+PORT="${PORT:-3000}"
+LOG_FILE="${LOG_FILE:-server.log}"
+
 if [ ! -d "server/node_modules" ]; then
   echo "Installing server dependencies..."
-  cd server && npm install && cd ..
+  (cd server && npm install)
 fi
 
 if [ ! -d "client/node_modules" ]; then
   echo "Installing client dependencies..."
-  cd client && npm install && npm run build && cd ..
+  (cd client && npm install && npm run build)
 fi
 
 if [ ! -d "mobile/node_modules" ]; then
   echo "Installing mobile dependencies..."
-  cd mobile && npm install && cd ..
+  (cd mobile && npm install)
 fi
 
 echo "Building mobile..."
-cd mobile && npm run build && cd ..
+(cd mobile && npm run build)
 
-# Check cloudflared
 if ! command -v cloudflared &>/dev/null; then
-  echo "cloudflared not found. Install from https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/installation/"
+  echo "cloudflared not found. Install from https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/installation/"
   exit 1
 fi
 
-# Kill any existing processes
-./twp-kill 2>/dev/null
+./twp-kill >/dev/null 2>&1
 
-# Start the server in background
-setsid node server/index.js > server.log 2>&1 < /dev/null &
-echo "Server starting on http://localhost:3000..."
+setsid node server/index.js >> "$LOG_FILE" 2>&1 < /dev/null &
+echo $! > .twp-server.pid
 
-# Wait for server
-sleep 3
+echo "Server starting on http://localhost:${PORT}..."
 
-# Start cloudflared in background
-nohup cloudflared tunnel --url http://localhost:3000 > cloudflared.log 2>&1 &
+for _ in $(seq 1 30); do
+  if curl -fsS -o /dev/null "http://127.0.0.1:${PORT}/" 2>/dev/null; then
+    break
+  fi
+  sleep 1
+done
+
+nohup cloudflared tunnel --url "http://localhost:${PORT}" >> cloudflared.log 2>&1 &
+echo $! > .twp-cloudflared.pid
 echo "Cloudflare Tunnel starting..."
 
-# Wait for tunnel URL
 sleep 5
 TUNNEL_URL=$(grep -o 'https://[^ ]*trycloudflare.com' cloudflared.log | head -1)
 
@@ -65,7 +78,7 @@ if [ -n "$TUNNEL_URL" ]; then
   echo "  Share this URL with your friends:"
   echo "  ➜  $TUNNEL_URL"
   echo ""
-  echo "  (Local: http://localhost:3000)"
+  echo "  (Local: http://localhost:${PORT})"
   echo ""
 else
   echo "  Tunnel starting... check cloudflared.log for the URL"
@@ -78,8 +91,5 @@ if [ "$BACKGROUND" = true ]; then
 fi
 
 echo "Press Ctrl+C to stop server and tunnel."
-echo ""
-
-# Wait for interrupt
-trap 'echo "Stopping..."; ./twp-kill 2>/dev/null; exit 0' INT TERM
+trap './twp-kill >/dev/null 2>&1; exit 0' INT TERM
 while true; do sleep 1; done
