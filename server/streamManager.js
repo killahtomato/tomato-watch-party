@@ -30,6 +30,7 @@ let encoderConfig = { encoder: 'libx264', preset: 'ultrafast', hardware: false, 
 let encoderDetected = false;
 
 let currentMovie = null;
+let currentDuration = 0;
 let currentQuality = DEFAULT_QUALITY;
 let isPlaying = false;
 let playbackStartTime = null;
@@ -556,6 +557,7 @@ function resetPlaybackState() {
   lastReportTime = 0;
   transcoding = false;
   transcodeProgress = 0;
+  currentDuration = 0;
   stopSyncBroadcast();
 }
 
@@ -565,6 +567,7 @@ function resetPlaybackKeepCache() {
   playbackOffset = 0;
   lastReportedPosition = 0;
   lastReportTime = 0;
+  currentDuration = 0;
   stopSyncBroadcast();
 }
 
@@ -723,6 +726,7 @@ export function getPlaybackState() {
   return {
     movie: currentMovie,
     quality: currentQuality,
+    duration: currentDuration,
     isPlaying,
     currentTime: Math.max(0, currentTime),
     transcoding,
@@ -760,6 +764,7 @@ export async function playMovie(movieName, quality) {
     logger.info(`Cache hit: ${movieName}`);
     stopTranscoding();
     currentMovie = movieName;
+    currentDuration = await probeDuration(moviePath);
     resetPlaybackKeepCache();
     deriveQualitiesInBackground(movieName, streamPath);
     prewarmAudioTracks(movieName, effectiveQuality);
@@ -771,6 +776,7 @@ export async function playMovie(movieName, quality) {
   getStreamDir(movieName);
 
   const totalDuration = await probeDuration(moviePath);
+  currentDuration = totalDuration || 0;
 
   if (await isBrowserCompatible(moviePath)) {
     ensureDiskSpace(sourceStat.size * 1.1);
@@ -789,6 +795,7 @@ export async function playMovie(movieName, quality) {
     }
     saveMeta(streamPath, sourceStat, true);
     currentMovie = movieName;
+    currentDuration = await probeDuration(moviePath);
     resetPlaybackState();
     prewarmAudioTracks(movieName, effectiveQuality);
     return getPlaybackState();

@@ -50,7 +50,7 @@ export default function HostControls({ emit, on, playbackPercent, seekRef, playR
   }, [emit, pauseRef]);
 
   const movieDuration = playbackState?.movie
-    ? movies.find((m) => m.name === playbackState.movie)?.duration || 0
+    ? (playbackState.duration || movies.find((m) => m.name === playbackState.movie)?.duration || 0)
     : 0;
 
   const handleSkip = useCallback(
