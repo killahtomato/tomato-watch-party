@@ -107,9 +107,7 @@ export default function WebRoom({ webState, emit, on, isActive = true, unlocked 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    if (!isActive) {
-      video.pause();
-    } else if (playbackRef.current.isPlaying && unlockedRef.current) {
+    if (isActive && playbackRef.current.isPlaying && unlockedRef.current) {
       video.play().catch(() => {});
     }
   }, [isActive, unlocked]);

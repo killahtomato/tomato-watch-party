@@ -76,9 +76,7 @@ export default function MovieRoom({ emit, on, sessionData, userName, unlocked, i
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    if (!isActive) {
-      video.pause();
-    } else if (playbackRef.current.isPlaying && unlockedRef.current) {
+    if (isActive && playbackRef.current.isPlaying && unlockedRef.current) {
       video.play().catch(() => {});
     }
   }, [isActive, unlocked]);

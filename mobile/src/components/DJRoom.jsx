@@ -48,9 +48,7 @@ export default function DJRoom({ emit, on, sessionData, userName, unlocked, isAc
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    if (!isActive) {
-      audio.pause();
-    } else if (playbackRef.current.isPlaying && unlockedRef.current) {
+    if (isActive && playbackRef.current.isPlaying && unlockedRef.current) {
       audio.play().catch(() => {});
     }
   }, [isActive, unlocked]);
@@ -114,12 +112,13 @@ export default function DJRoom({ emit, on, sessionData, userName, unlocked, isAc
         if (t < 1.2) factor = Math.max(0, t / 1.2);
         else if (t > audio.duration - 1.5) factor = Math.max(0, (audio.duration - t) / 1.5);
       }
-      audio.volume = (isMuted ? 0 : volume) * factor;
+      audio.muted = !isActive;
+      audio.volume = (isMuted || !isActive ? 0 : volume) * factor;
     };
     applyVolume();
     const interval = setInterval(applyVolume, 100);
     return () => clearInterval(interval);
-  }, [isMuted, volume, playbackState.isPlaying, playbackState.track, settings.djCrossfade, settings.reduceMotion]);
+  }, [isMuted, volume, playbackState.isPlaying, playbackState.track, settings.djCrossfade, settings.reduceMotion, isActive]);
 
   const handleLoadedMetadata = useCallback(() => {
     const audio = audioRef.current;
