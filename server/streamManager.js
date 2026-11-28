@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
-import { mkdirSync, existsSync, copyFileSync, readFileSync, writeFileSync, statfsSync, renameSync, unlinkSync } from 'fs';
-import { readdir, stat } from 'fs/promises';
+import { mkdirSync, existsSync, readFileSync, writeFileSync, statfsSync, renameSync, unlinkSync } from 'fs';
+import { readdir, stat, copyFile } from 'fs/promises';
 import { join, dirname, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
@@ -33,6 +33,8 @@ let playbackStartTime = null;
 let playbackOffset = 0;
 let streamProcess = null;
 let transcodeTmpPath = null;
+let transcodeJobId = null;
+let transcodeSeq = 0;
 
 let lastReportedPosition = 0;
 let lastReportTime = 0;
@@ -204,10 +206,25 @@ export async function verifyPlayable(filePath) {
   try {
     const { stdout } = await execFileAsync(
       'ffprobe',
-      ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', filePath]
+      [
+        '-v', 'error',
+        '-select_streams', 'v:0',
+        '-show_entries', 'stream=codec_name,width,height',
+        '-show_entries', 'format=duration',
+        '-of', 'json',
+        filePath,
+      ]
     );
-    const duration = parseFloat(stdout.trim());
-    return Number.isFinite(duration) && duration > 0;
+    const data = JSON.parse(stdout);
+    const duration = parseFloat(data?.format?.duration);
+    const video = (data?.streams || [])[0];
+    return (
+      Number.isFinite(duration) &&
+      duration > 0 &&
+      Boolean(video?.codec_name) &&
+      Number(video.width) > 0 &&
+      Number(video.height) > 0
+    );
   } catch {
     return false;
   }
@@ -215,16 +232,20 @@ export async function verifyPlayable(filePath) {
 
 const audioExtractInflight = new Map();
 
-export async function probeAudioTrackCount(movieName, quality) {
+async function probeAudioCountForPath(filePath) {
   try {
     const { stdout } = await execFileAsync(
       'ffprobe',
-      ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', getStreamPath(movieName, quality)]
+      ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', filePath]
     );
     return stdout.trim().split(/\r?\n/).filter(Boolean).length;
   } catch {
     return 0;
   }
+}
+
+export async function probeAudioTrackCount(movieName, quality) {
+  return probeAudioCountForPath(getStreamPath(movieName, quality));
 }
 
 export async function ensureAudioTrack(movieName, quality, index) {
@@ -417,13 +438,30 @@ export async function prewarmAudioTracks(movieName, quality) {
   }
 }
 
-function buildTranscodeArgs(moviePath, outputPath, quality) {
+const IMAGE_SUB_CODECS = new Set(['pgssub', 'dvd_subtitle', 'vobsub', 'dvb_subtitle', 'hdmv_pgs_subtitle']);
+
+async function probeSubtitleCodecs(moviePath) {
+  try {
+    const { stdout } = await execFileAsync(
+      'ffprobe',
+      ['-v', 'error', '-select_streams', 's', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', moviePath]
+    );
+    return stdout.trim().split(/\r?\n/).map((codec) => codec.trim()).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+async function buildTranscodeArgs(moviePath, outputPath, quality) {
   const preset = QUALITY_PRESETS.find(q => q.quality === quality);
+  const audioCount = await probeAudioCountForPath(moviePath);
+  const textSubs = (await probeSubtitleCodecs(moviePath)).filter((codec) => !IMAGE_SUB_CODECS.has(codec));
+
   const args = ['-i', moviePath];
 
   args.push('-map', '0:v:0');
-  args.push('-map', '0:a');
-  args.push('-map', '0:s?');
+  if (audioCount > 0) args.push('-map', '0:a');
+  if (textSubs.length > 0) args.push('-map', '0:s?');
 
   if (encoderConfig.hardware && encoderConfig.vaapiDevice) {
     args.unshift('-vaapi_device', encoderConfig.vaapiDevice);
@@ -443,8 +481,8 @@ function buildTranscodeArgs(moviePath, outputPath, quality) {
   } else {
     args.push('-b:v', preset.bitrate);
   }
-  args.push('-c:a', 'aac', '-b:a', '128k');
-  args.push('-c:s', 'mov_text');
+  if (audioCount > 0) args.push('-c:a', 'aac', '-b:a', '128k');
+  if (textSubs.length > 0) args.push('-c:s', 'mov_text');
   args.push('-movflags', '+faststart', '-y', outputPath);
 
   return args;
@@ -611,10 +649,16 @@ export async function playMovie(movieName, quality) {
   if (await isBrowserCompatible(moviePath)) {
     ensureDiskSpace(sourceStat.size * 1.1);
     logger.info(`Direct copy: ${movieName} (${effectiveQuality})`);
-    copyFileSync(moviePath, streamPath);
-    if (!(await verifyPlayable(streamPath))) {
+    const copyTmpPath = `${streamPath}.tmp-copy-${++transcodeSeq}.mp4`;
+    try { unlinkSync(copyTmpPath); } catch {}
+    try {
+      await copyFile(moviePath, copyTmpPath);
+      if (!(await verifyPlayable(copyTmpPath))) throw new Error('copied file failed validation');
       try { unlinkSync(streamPath); } catch {}
-      throw new Error('Direct copy failed validation');
+      renameSync(copyTmpPath, streamPath);
+    } catch (err) {
+      try { unlinkSync(copyTmpPath); } catch {}
+      throw err;
     }
     saveMeta(streamPath, sourceStat, true);
     currentMovie = movieName;
@@ -637,15 +681,20 @@ export async function playMovie(movieName, quality) {
   lastReportedPosition = 0;
   lastReportTime = 0;
 
-  const tmpPath = `${streamPath}.tmp.mp4`;
+  const jobId = ++transcodeSeq;
+  stopTranscoding();
+  transcodeJobId = jobId;
+  const tmpPath = `${streamPath}.tmp-${jobId}.mp4`;
   transcodeTmpPath = tmpPath;
   try { unlinkSync(tmpPath); } catch {}
 
   try {
-    streamProcess = spawn('ffmpeg', buildTranscodeArgs(moviePath, tmpPath, effectiveQuality));
+    const ffmpegArgs = await buildTranscodeArgs(moviePath, tmpPath, effectiveQuality);
+    const jobProcess = spawn('ffmpeg', ffmpegArgs);
+    streamProcess = jobProcess;
 
     let transcodeStderr = '';
-    streamProcess.stderr?.on('data', (data) => {
+    jobProcess.stderr?.on('data', (data) => {
       const output = data.toString();
       transcodeStderr += output;
       if (transcodeStderr.length > 20000) transcodeStderr = transcodeStderr.slice(-20000);
@@ -660,44 +709,57 @@ export async function playMovie(movieName, quality) {
       }
     });
 
-    streamProcess.on('exit', async (code) => {
-      transcoding = false;
-      streamProcess = null;
-      if (code === 0) {
-        const valid = await verifyPlayable(tmpPath);
-        if (valid) {
-          try { unlinkSync(streamPath); } catch {}
-          renameSync(tmpPath, streamPath);
-          transcodeTmpPath = null;
-          transcodeProgress = 100;
-          saveMeta(streamPath, sourceStat, true);
-          deriveQualitiesInBackground(movieName, streamPath);
-          prewarmAudioTracks(movieName, effectiveQuality);
-        } else {
-          logger.error(`Transcode output failed validation: ${movieName}`);
-          try { unlinkSync(tmpPath); } catch {}
-          transcodeTmpPath = null;
-        }
-      } else {
-        logger.error(`Transcode failed (${describeFFmpegFailure(code, transcodeStderr)}): ${movieName}`);
+    jobProcess.on('exit', async (code) => {
+      if (transcodeJobId !== jobId) {
         try { unlinkSync(tmpPath); } catch {}
-        transcodeTmpPath = null;
+        return;
+      }
+      try {
+        transcoding = false;
+        if (streamProcess === jobProcess) streamProcess = null;
+        if (transcodeTmpPath === tmpPath) transcodeTmpPath = null;
+        if (code === 0) {
+          const valid = await verifyPlayable(tmpPath);
+          if (valid) {
+            try { unlinkSync(streamPath); } catch {}
+            renameSync(tmpPath, streamPath);
+            transcodeProgress = 100;
+            saveMeta(streamPath, sourceStat, true);
+            deriveQualitiesInBackground(movieName, streamPath);
+            prewarmAudioTracks(movieName, effectiveQuality);
+          } else {
+            logger.error(`Transcode output failed validation: ${movieName}`);
+            try { unlinkSync(tmpPath); } catch {}
+          }
+        } else {
+          logger.error(`Transcode failed (${describeFFmpegFailure(code, transcodeStderr)}): ${movieName}`);
+          try { unlinkSync(tmpPath); } catch {}
+        }
+      } catch (err) {
+        logger.error(`Transcode finalize failed: ${err.message}`);
+        try { unlinkSync(tmpPath); } catch {}
+        transcoding = false;
+        if (streamProcess === jobProcess) streamProcess = null;
+        if (transcodeTmpPath === tmpPath) transcodeTmpPath = null;
       }
       movieBroadcast?.(getPlaybackState());
     });
 
-    streamProcess.on('error', (err) => {
+    jobProcess.on('error', (err) => {
+      if (transcodeJobId !== jobId) return;
       logger.error(`Transcode error: ${err.message}`);
       transcoding = false;
       transcodeProgress = 0;
-      streamProcess = null;
+      if (streamProcess === jobProcess) streamProcess = null;
+      if (transcodeTmpPath === tmpPath) transcodeTmpPath = null;
       try { unlinkSync(tmpPath); } catch {}
-      transcodeTmpPath = null;
     });
 
   } catch (err) {
     transcoding = false;
     transcodeProgress = 0;
+    if (transcodeJobId === jobId) transcodeJobId = null;
+    try { unlinkSync(tmpPath); } catch {}
     throw new Error('Failed to start transcoding: ' + err.message);
   }
 
@@ -763,6 +825,8 @@ export async function deriveQualitiesInBackground(movieName, masterPath) {
   const derivations = QUALITY_PRESETS.filter(p => p.quality !== DEFAULT_QUALITY);
   const moviePath = join(MOVIE_DIR, movieName);
   const duration = await probeDuration(moviePath);
+  const masterAudioCount = await probeAudioCountForPath(masterPath);
+  const masterTextSubs = (await probeSubtitleCodecs(masterPath)).filter((codec) => !IMAGE_SUB_CODECS.has(codec));
 
   for (const preset of derivations) {
     const outputPath = getStreamPath(movieName, preset.quality);
@@ -775,20 +839,23 @@ export async function deriveQualitiesInBackground(movieName, masterPath) {
       continue;
     }
 
+    const tmpPath = `${outputPath}.tmp-derive.mp4`;
+    try { unlinkSync(tmpPath); } catch {}
+
     const ffmpegArgs = [
       '-i', masterPath,
       '-map', '0:v:0',
-      '-map', '0:a',
-      '-map', '0:s?',
+      ...(masterAudioCount > 0 ? ['-map', '0:a'] : []),
+      ...(masterTextSubs.length > 0 ? ['-map', '0:s?'] : []),
       '-vf', `scale=${preset.width}:${preset.height}`,
       '-c:v', encoderConfig.encoder,
       ...(encoderConfig.preset ? ['-preset', encoderConfig.preset] : []),
       ...(!encoderConfig.hardware ? ['-tune', 'fastdecode'] : []),
       ...(encoderConfig.encoder === 'h264_vaapi' ? ['-qp', '24'] : ['-b:v', preset.bitrate]),
-      '-c:a', 'aac', '-b:a', '128k',
-      '-c:s', 'mov_text',
+      ...(masterAudioCount > 0 ? ['-c:a', 'aac', '-b:a', '128k'] : []),
+      ...(masterTextSubs.length > 0 ? ['-c:s', 'mov_text'] : []),
       '-movflags', '+faststart',
-      '-y', outputPath,
+      '-y', tmpPath,
     ];
 
     logger.info(`Deriving ${preset.quality} for ${movieName}: ffmpeg ${ffmpegArgs.join(' ')}`);
@@ -797,7 +864,10 @@ export async function deriveQualitiesInBackground(movieName, masterPath) {
       await new Promise((resolve, reject) => {
         const proc = spawn('ffmpeg', ffmpegArgs);
         let stderr = '';
-        proc.stderr?.on('data', (d) => { stderr += d.toString(); });
+        proc.stderr?.on('data', (d) => {
+          stderr += d.toString();
+          if (stderr.length > 20000) stderr = stderr.slice(-20000);
+        });
         proc.on('exit', (code) => {
           if (code === 0) resolve();
           else reject(new Error(`${describeFFmpegFailure(code, stderr)}: ${stderr.slice(-200)}`));
@@ -805,20 +875,24 @@ export async function deriveQualitiesInBackground(movieName, masterPath) {
         proc.on('error', reject);
       });
 
-      if (!(await verifyPlayable(outputPath))) {
-        try { unlinkSync(outputPath); } catch {}
+      if (!(await verifyPlayable(tmpPath))) {
+        try { unlinkSync(tmpPath); } catch {}
         throw new Error('derived output failed validation');
       }
+      try { unlinkSync(outputPath); } catch {}
+      renameSync(tmpPath, outputPath);
       const sourceStat = await stat(join(MOVIE_DIR, movieName));
       saveMeta(outputPath, sourceStat, true);
       logger.info(`Derived ${preset.quality} for ${movieName} (${stat(outputPath).size} bytes)`);
     } catch (err) {
+      try { unlinkSync(tmpPath); } catch {}
       logger.error(`Derive failed: ${err.message}`);
     }
   }
 }
 
 function stopTranscoding() {
+  transcodeJobId = null;
   if (streamProcess) {
     streamProcess.kill('SIGTERM');
     streamProcess = null;
@@ -841,7 +915,7 @@ export async function initCache() {
     const dirStat = await stat(dirPath);
     if (!dirStat.isDirectory()) continue;
 
-    const temps = (await readdir(dirPath)).filter(f => f.endsWith('.tmp.mp4'));
+    const temps = (await readdir(dirPath)).filter((f) => /\.tmp[.-].*\.mp4$/.test(f));
     for (const temp of temps) {
       try { unlinkSync(join(dirPath, temp)); } catch {}
     }

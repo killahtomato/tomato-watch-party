@@ -22,7 +22,6 @@ const RESET = "\x1b[0m";
 
 const VIDEO_EXTENSIONS = [".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv", ".wmv", ".m4v"];
 const DEFAULT_QUALITY = QUALITY_PRESETS[0].quality;
-const TEMP_SUFFIXES = [".tmp.mp4", ".tmp.m4a", ".tmp.vtt"];
 
 const args = process.argv.slice(2);
 const flags = new Set(args.filter((a) => a.startsWith("-")));
@@ -144,7 +143,7 @@ function findTempFiles(base) {
       if (entry.isDirectory()) {
         walk(p);
       } else if (entry.isFile()) {
-        if (TEMP_SUFFIXES.some((suffix) => entry.name.endsWith(suffix)) || /\.manual-.*\.m4a$/.test(entry.name)) {
+        if (/\.tmp[.-].*\.(mp4|m4a|vtt)$/.test(entry.name) || /\.manual-.*\.m4a$/.test(entry.name)) {
           try {
             found.push({ path: p, size: statSync(p).size });
           } catch {}
