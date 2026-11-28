@@ -314,7 +314,7 @@ export function setupSocketHandlers(io) {
     });
 
     socket.on('ping:measure', (data, callback) => {
-      callback({ timestamp: data?.timestamp, serverTime: Date.now() });
+      callback?.({ timestamp: data?.timestamp, serverTime: Date.now() });
     });
 
     socket.on('viewer:health', (data) => {
@@ -546,8 +546,8 @@ export function setupSocketHandlers(io) {
     socket.on('web:ended', (_data, callback) => {
       if (!isHostSocket(socket, 'movie')) return callback?.({ error: 'Unauthorized' });
       const state = endWeb();
-      broadcastToRoom(io, 'movie', 'web:playbackUpdate', state, true);
-      callback?.({ success: true, state });
+      broadcastToRoom(io, 'movie', 'web:playbackUpdate', { ...state, stopped: true }, true);
+      callback?.({ success: true, state: { ...state, stopped: true } });
     });
 
     socket.on('web:resync', (_data, callback) => {
@@ -711,7 +711,7 @@ export function setupSocketHandlers(io) {
       const room = data?.room === 'dj' ? 'dj' : 'movie';
 
       if (room === 'dj') {
-        if (verifyHostTokenForRoom(data.token, 'dj')) {
+        if (verifyHostTokenForRoom(data?.token, 'dj')) {
           const state = getRoomState(room);
           if (state.hostSocketId && state.hostSocketId !== socket.id) {
             io.to(state.hostSocketId).emit('host:revoked');
@@ -729,7 +729,7 @@ export function setupSocketHandlers(io) {
           callback?.({ error: 'Invalid token' });
         }
       } else {
-        if (verifyHostToken(data.token, 'movie')) {
+        if (verifyHostToken(data?.token, 'movie')) {
           const state = getRoomState(room);
           if (state.hostSocketId && state.hostSocketId !== socket.id) {
             io.to(state.hostSocketId).emit('host:revoked');
