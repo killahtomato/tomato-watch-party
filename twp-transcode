@@ -120,6 +120,19 @@ async function probeDuration(filePath) {
   }
 }
 
+async function probeVideoSize(filePath) {
+  try {
+    const { stdout } = await execFileAsync(
+      "ffprobe",
+      ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=s=x:p=0", filePath]
+    );
+    const [width, height] = stdout.trim().toLowerCase().split("x");
+    return { width: parseInt(width, 10), height: parseInt(height, 10) };
+  } catch {
+    return { width: 0, height: 0 };
+  }
+}
+
 async function probeSubtitleCodecs(filePath) {
   try {
     const { stdout } = await execFileAsync(
@@ -261,6 +274,7 @@ async function main() {
     } catch {}
 
     const fileStat = await stat(filePath);
+    const videoSize = await probeVideoSize(filePath);
 
     const subCodecs = await probeSubtitleCodecs(filePath);
     const audioInfo = await probeAudioCodecs(filePath);
@@ -299,6 +313,8 @@ async function main() {
       size: fileStat.size,
       audioTracks: audioInfo.length,
       subTracks: subCodecs.length,
+      videoWidth: videoSize.width,
+      videoHeight: videoSize.height,
       includeSubs,
       hasImageSubs,
       fileStat,
@@ -368,7 +384,11 @@ async function main() {
       const startTime = Date.now();
 
       try {
-        if (isBrowserCompatible(moviePath)) {
+        const fitsMaster = quality === "1080p"
+          && movie.videoHeight > 0
+          && movie.videoWidth <= 1920
+          && movie.videoHeight <= 1080;
+        if (isBrowserCompatible(moviePath) && fitsMaster) {
           mkdirSync(dirname(outputPath), { recursive: true });
           copyFileSync(moviePath, outputPath);
           if (!await verifyPlayable(outputPath)) throw new Error('copied file failed validation');
