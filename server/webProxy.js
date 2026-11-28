@@ -1,4 +1,5 @@
 import { isIP } from 'net';
+import { lookup } from 'dns/promises';
 import { once } from 'events';
 import { issueStreamToken, verifyStreamToken } from './auth.js';
 import { logger } from './logger.js';
@@ -12,11 +13,24 @@ function sendError(res, status, message) {
   res.status(status).json({ error: message });
 }
 
+function normalizeHostname(hostname) {
+  let value = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  const mapped = value.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (mapped) return mapped[1];
+  const mappedHex = value.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (mappedHex) {
+    const high = parseInt(mappedHex[1], 16);
+    const low = parseInt(mappedHex[2], 16);
+    return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
+  }
+  return value;
+}
+
 function isBlockedHost(hostname) {
-  const value = String(hostname || '').toLowerCase();
+  const value = normalizeHostname(hostname);
   if (!value) return true;
   if (value === 'localhost' || value.endsWith('.localhost') || value === '0.0.0.0') return true;
-  const literal = value.replace(/^\[|\]$/g, '');
+  const literal = value;
   const version = isIP(literal);
   if (version === 4) {
     const [a, b] = literal.split('.').map(Number);
@@ -24,6 +38,8 @@ function isBlockedHost(hostname) {
     if (a === 172 && b >= 16 && b <= 31) return true;
     if (a === 192 && b === 168) return true;
     if (a === 169 && b === 254) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 192 && b === 0) return true;
     return false;
   }
   if (version === 6) {
@@ -34,6 +50,23 @@ function isBlockedHost(hostname) {
       || head.startsWith('fea') || head.startsWith('feb');
   }
   return false;
+}
+
+async function isPublicHostname(hostname) {
+  if (['1', 'true'].includes(String(process.env.WEB_PROXY_ALLOW_PRIVATE || '').toLowerCase())) {
+    return true;
+  }
+  const value = normalizeHostname(hostname);
+  if (!value) return false;
+  if (isBlockedHost(value)) return false;
+  if (isIP(value)) return true;
+  try {
+    const records = await lookup(value, { all: true });
+    if (!records.length) return false;
+    return records.every((record) => !isBlockedHost(record.address));
+  } catch {
+    return false;
+  }
 }
 
 function resolveUri(uri, baseUrl) {
@@ -99,6 +132,10 @@ export async function fetchUpstream(url, decoded, range) {
 
   let current = url;
   for (let hop = 0; hop < MAX_REDIRECTS; hop++) {
+    const currentUrl = new URL(current);
+    if (!(await isPublicHostname(currentUrl.hostname))) {
+      throw new Error('target host is not allowed');
+    }
     const response = await fetch(current, {
       headers,
       redirect: 'manual',
@@ -115,7 +152,18 @@ export async function fetchUpstream(url, decoded, range) {
       return response;
     }
     if (next.protocol !== 'http:' && next.protocol !== 'https:') return response;
-    if (isBlockedHost(next.hostname)) return response;
+    if (isBlockedHost(next.hostname)) {
+      try { response.body?.cancel(); } catch {}
+      throw new Error('redirect host is not allowed');
+    }
+    if (!decoded.hosts.includes(next.hostname)) {
+      try { response.body?.cancel(); } catch {}
+      throw new Error('redirect host is not allowed');
+    }
+    if (!(await isPublicHostname(next.hostname))) {
+      try { response.body?.cancel(); } catch {}
+      throw new Error('redirect host is not allowed');
+    }
     try { response.body?.cancel(); } catch {}
     current = next.toString();
   }
@@ -155,6 +203,9 @@ export async function handleWebStream(req, res) {
     return sendError(res, 400, 'unsupported protocol');
   }
   if (isBlockedHost(url.hostname) || !decoded.hosts.includes(url.hostname)) {
+    return sendError(res, 403, 'host not allowed');
+  }
+  if (!(await isPublicHostname(url.hostname))) {
     return sendError(res, 403, 'host not allowed');
   }
 

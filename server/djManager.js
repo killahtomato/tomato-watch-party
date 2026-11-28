@@ -7,7 +7,14 @@ import { createHash } from 'crypto';
 import { getMusicDir, safeJoin, getStreamDirBase } from './streamManager.js';
 import { logger } from './logger.js';
 
-const execFileAsync = promisify(execFile);
+const execFileImpl = promisify(execFile);
+const PROBE_TIMEOUT_MS = Number(process.env.PROBE_TIMEOUT_MS || 30000);
+const execFileAsync = (file, args, options = {}) => {
+  if (file === 'ffprobe' && options.timeout === undefined) {
+    options = { ...options, timeout: PROBE_TIMEOUT_MS };
+  }
+  return execFileImpl(file, args, options);
+};
 
 const AUDIO_EXTENSIONS = ['.mp3', '.flac', '.wav', '.ogg', '.m4a', '.aac', '.wma', '.opus'];
 const ART_DIR = join(getStreamDirBase(), '_audio_art');

@@ -209,6 +209,16 @@ export function setupSocketHandlers(io) {
       const user = state.users.get(socket.id);
       if (!user || !data?.text) return;
 
+      const buckets = socket.data.rateBuckets || (socket.data.rateBuckets = {});
+      const chatBucket = buckets.chat || (buckets.chat = { count: 0, resetAt: 0 });
+      const chatNow = Date.now();
+      if (chatNow > chatBucket.resetAt) {
+        chatBucket.count = 0;
+        chatBucket.resetAt = chatNow + 5000;
+      }
+      chatBucket.count += 1;
+      if (chatBucket.count > 10) return;
+
       const text = String(data.text).slice(0, 500).trim();
       if (!text) return;
 
@@ -272,6 +282,18 @@ export function setupSocketHandlers(io) {
       socket.emit('throw:ack', { tomato: getInfo('tomato'), popcorn: getInfo('popcorn') });
     });
 
+    const reactionAllowed = () => {
+      const buckets = socket.data.rateBuckets || (socket.data.rateBuckets = {});
+      const bucket = buckets.reaction || (buckets.reaction = { count: 0, resetAt: 0 });
+      const now = Date.now();
+      if (now > bucket.resetAt) {
+        bucket.count = 0;
+        bucket.resetAt = now + 5000;
+      }
+      bucket.count += 1;
+      return bucket.count <= 20;
+    };
+
     socket.on('reaction', (data) => {
       const room = getRoom(socket);
       if (room !== 'movie') return;
@@ -279,6 +301,7 @@ export function setupSocketHandlers(io) {
       if (!state.reactionsEnabled) return;
       const user = state.users.get(socket.id);
       if (!user) return;
+      if (!reactionAllowed()) return;
 
       const emoji = typeof data?.emoji === 'string' && data.emoji.length > 0
         ? data.emoji.slice(0, 32)
@@ -300,6 +323,7 @@ export function setupSocketHandlers(io) {
       if (!state.reactionsEnabled) return;
       const user = state.users.get(socket.id);
       if (!user) return;
+      if (!reactionAllowed()) return;
 
       const emoji = typeof data?.emoji === 'string' && data.emoji.length > 0
         ? data.emoji.slice(0, 32)

@@ -10,7 +10,14 @@ import { logger } from './logger.js';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: join(__dirname, '..', '.env') });
 
-const execFileAsync = promisify(execFile);
+const execFileImpl = promisify(execFile);
+const PROBE_TIMEOUT_MS = Number(process.env.PROBE_TIMEOUT_MS || 30000);
+const execFileAsync = (file, args, options = {}) => {
+  if (file === 'ffprobe' && options.timeout === undefined) {
+    options = { ...options, timeout: PROBE_TIMEOUT_MS };
+  }
+  return execFileImpl(file, args, options);
+};
 
 const ROOT_DIR = join(__dirname, '..');
 const resolveDir = (value, fallback) => (value && isAbsolute(value) ? value : join(ROOT_DIR, value || fallback));
@@ -524,11 +531,17 @@ async function buildTranscodeArgs(moviePath, outputPath, quality) {
   if (audioCount > 0) args.push('-map', '0:a');
   if (textSubs.length > 0) args.push('-map', '0:s?');
 
+  const useVaapi = encoderConfig.encoder === 'h264_vaapi' && Boolean(encoderConfig.vaapiDevice);
   if (encoderConfig.hardware && encoderConfig.vaapiDevice) {
     args.unshift('-vaapi_device', encoderConfig.vaapiDevice);
   }
+  if (useVaapi) {
+    args.unshift('-hwaccel', 'vaapi', '-hwaccel_output_format', 'vaapi');
+  }
 
-  args.push('-vf', `scale=${preset.width}:${preset.height}`);
+  args.push('-vf', useVaapi
+    ? `scale_vaapi=w=${preset.width}:h=${preset.height}`
+    : `scale=${preset.width}:${preset.height}`);
   args.push('-c:v', encoderConfig.encoder);
 
   if (encoderConfig.preset) {
@@ -978,12 +991,17 @@ export async function deriveQualitiesInBackground(movieName, masterPath) {
     const tmpPath = `${outputPath}.tmp-derive.mp4`;
     try { unlinkSync(tmpPath); } catch {}
 
+    const vaapi = encoderConfig.encoder === 'h264_vaapi' && Boolean(encoderConfig.vaapiDevice);
     const ffmpegArgs = [
+      ...(encoderConfig.hardware && encoderConfig.vaapiDevice ? ['-vaapi_device', encoderConfig.vaapiDevice] : []),
+      ...(vaapi ? ['-hwaccel', 'vaapi', '-hwaccel_output_format', 'vaapi'] : []),
       '-i', masterPath,
       '-map', '0:v:0',
       ...(masterAudioCount > 0 ? ['-map', '0:a'] : []),
       ...(masterTextSubs.length > 0 ? ['-map', '0:s?'] : []),
-      '-vf', `scale=${preset.width}:${preset.height}`,
+      '-vf', vaapi
+        ? `scale_vaapi=w=${preset.width}:h=${preset.height}`
+        : `scale=${preset.width}:${preset.height}`,
       '-c:v', encoderConfig.encoder,
       ...(encoderConfig.preset ? ['-preset', encoderConfig.preset] : []),
       ...(!encoderConfig.hardware ? ['-tune', 'fastdecode'] : []),
@@ -1046,7 +1064,7 @@ export async function initCache() {
   if (!existsSync(STREAM_DIR)) return;
   const dirs = await readdir(STREAM_DIR);
   for (const dir of dirs) {
-    if (dir.startsWith('_')) continue;
+    if (['_audio', '_subs', '_remux', '_audio_art'].includes(dir)) continue;
     const dirPath = join(STREAM_DIR, dir);
     const dirStat = await stat(dirPath);
     if (!dirStat.isDirectory()) continue;

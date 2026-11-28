@@ -38,7 +38,14 @@ import { logResumePolicyPath } from './resumePolicyStore.js';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 
-const execFileAsync = promisify(execFile);
+const execFileImpl = promisify(execFile);
+const PROBE_TIMEOUT_MS = Number(process.env.PROBE_TIMEOUT_MS || 30000);
+const execFileAsync = (file, args, options = {}) => {
+  if (file === 'ffprobe' && options.timeout === undefined) {
+    options = { ...options, timeout: PROBE_TIMEOUT_MS };
+  }
+  return execFileImpl(file, args, options);
+};
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: join(__dirname, '..', '.env') });
@@ -153,8 +160,8 @@ const LOGIN_RATE_MAX = 5;
 const LOGIN_RATE_WINDOW_MS = 60000;
 
 function getClientKey(req) {
-  const isLoopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.ip);
-  if (isLoopback) {
+  const trustProxy = Boolean(app.get('trust proxy'));
+  if (trustProxy) {
     const cf = req.headers['cf-connecting-ip'];
     if (cf) return String(cf).split(',')[0].trim();
     const xff = req.headers['x-forwarded-for'];
@@ -182,6 +189,79 @@ setInterval(() => {
     if (now > entry.resetAt) loginAttempts.delete(key);
   }
 }, LOGIN_RATE_WINDOW_MS).unref();
+
+app.set('trust proxy', ['1', 'true'].includes(String(process.env.TRUST_PROXY || '').toLowerCase()));
+
+const mediaBuckets = new Map();
+const MEDIA_RATE_MAX = 60;
+const MEDIA_RATE_WINDOW_MS = 60000;
+const MEDIA_CONCURRENCY = 2;
+let mediaInFlight = 0;
+const mediaWaiters = [];
+
+function acquireMediaSlot() {
+  if (mediaInFlight < MEDIA_CONCURRENCY) {
+    mediaInFlight += 1;
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve) => {
+    const waiter = { resolve };
+    const timer = setTimeout(() => {
+      const index = mediaWaiters.indexOf(waiter);
+      if (index >= 0) mediaWaiters.splice(index, 1);
+      resolve(false);
+    }, 60000);
+    waiter.resolve = (value) => {
+      clearTimeout(timer);
+      resolve(value);
+    };
+    mediaWaiters.push(waiter);
+  });
+}
+
+function releaseMediaSlot() {
+  mediaInFlight = Math.max(0, mediaInFlight - 1);
+  const next = mediaWaiters.shift();
+  if (next) {
+    mediaInFlight += 1;
+    next.resolve(true);
+  }
+}
+
+function mediaGuard(req, res, next) {
+  const key = req.ip || 'unknown';
+  const now = Date.now();
+  const entry = mediaBuckets.get(key) || { count: 0, resetAt: now + MEDIA_RATE_WINDOW_MS };
+  if (now > entry.resetAt) {
+    entry.count = 0;
+    entry.resetAt = now + MEDIA_RATE_WINDOW_MS;
+  }
+  entry.count += 1;
+  mediaBuckets.set(key, entry);
+  if (entry.count > MEDIA_RATE_MAX) {
+    return res.status(429).json({ error: 'Too many requests' });
+  }
+
+  acquireMediaSlot().then((ok) => {
+    if (!ok) return res.status(503).json({ error: 'Server busy' });
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      releaseMediaSlot();
+    };
+    res.once('finish', release);
+    res.once('close', release);
+    next();
+  });
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, entry] of mediaBuckets) {
+    if (now > entry.resetAt) mediaBuckets.delete(key);
+  }
+}, MEDIA_RATE_WINDOW_MS).unref();
 
 app.use('/stream', (req, res, next) => {
   let path;
@@ -300,8 +380,6 @@ app.get('/api/audio-art/:track', async (req, res) => {
 
 app.get('/api/web/stream', handleWebStream);
 
-await initCache();
-logTomatoStatus();
 setupSocketHandlers(io);
 
 app.get('/api/movie/:name/tracks', async (req, res) => {
@@ -333,7 +411,7 @@ app.get('/api/movie/:name/tracks', async (req, res) => {
   }
 });
 
-app.get('/api/stream-file/:movie/:quality', async (req, res) => {
+app.get('/api/stream-file/:movie/:quality', mediaGuard, async (req, res) => {
   let movieName;
   try {
     movieName = decodeMovieToken(req.params.movie) || req.params.movie;
@@ -385,7 +463,7 @@ function waitForFile(path, timeout = 1800000) {
   });
 }
 
-app.get('/api/audio/:movie/:quality/:index', async (req, res) => {
+app.get('/api/audio/:movie/:quality/:index', mediaGuard, async (req, res) => {
   let movieName;
   try {
     movieName = decodeMovieToken(req.params.movie) || req.params.movie;
@@ -416,7 +494,7 @@ app.get('/api/audio/:movie/:quality/:index', async (req, res) => {
   res.sendFile(outPath);
 });
 
-app.get('/api/subs/:movie/:quality/:index', async (req, res) => {
+app.get('/api/subs/:movie/:quality/:index', mediaGuard, async (req, res) => {
   let movieName;
   try {
     movieName = decodeMovieToken(req.params.movie) || req.params.movie;
@@ -479,9 +557,13 @@ app.get('/api/subs/:movie/:quality/:index', async (req, res) => {
 const PORT = process.env.PORT || 3000;
 
 await migrateLegacyStateFiles();
-await initPersistence();
 logResumePolicyPath();
 
 httpServer.listen(PORT, () => {
   logger.info(`Server running on port ${PORT}`);
+  void (async () => {
+    await initPersistence();
+    await initCache();
+    logTomatoStatus();
+  })().catch((err) => logger.error(`Startup initialization failed: ${err.message}`));
 });

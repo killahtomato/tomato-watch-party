@@ -154,8 +154,7 @@ test('web proxy serves upstream bytes and blocks private redirect targets', asyn
   assert.equal(ok.status, 200);
   assert.equal(ok.headers.get('content-type'), 'application/vnd.apple.mpegurl');
 
-  const blocked = await proxy.fetchUpstream(`http://127.0.0.1:${port}/redirect`, decoded, null);
-  assert.equal(blocked.status, 302);
+  await assert.rejects(() => proxy.fetchUpstream(`http://127.0.0.1:${port}/redirect`, decoded, null), /not allowed/);
 
   server.close();
 });

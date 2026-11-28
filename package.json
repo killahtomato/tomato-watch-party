@@ -12,7 +12,7 @@
     "build:mobile": "cd mobile && npm run build",
     "build:all": "npm run build && npm run build:mobile",
     "start": "cd server && npm start",
-    "test": "DATA_DIR=$(mktemp -d) STREAM_DIR=$(mktemp -d) node --test",
+    "test": "WEB_PROXY_ALLOW_PRIVATE=1 DATA_DIR=$(mktemp -d) STREAM_DIR=$(mktemp -d) node --test",
     "test:e2e": "playwright test",
     "test:e2e:install": "playwright install chromium",
     "install:all": "npm install && cd server && npm install && cd ../client && npm install && cd ../mobile && npm install"
