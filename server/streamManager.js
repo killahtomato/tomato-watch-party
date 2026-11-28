@@ -315,6 +315,15 @@ export function getStreamPath(movieName, quality) {
   return safeJoin(STREAM_DIR, movieName, quality + '.mp4');
 }
 
+export function getAvailableMasterQuality(movieName, preferredQuality) {
+  const candidates = [preferredQuality, DEFAULT_QUALITY, ...QUALITY_PRESETS.map((preset) => preset.quality)];
+  for (const quality of candidates) {
+    if (!isValidQuality(quality)) continue;
+    if (existsSync(getStreamPath(movieName, quality))) return quality;
+  }
+  return null;
+}
+
 export function getStreamDir(movieName) {
   if (movieName) {
     if (!isSafeName(movieName)) throw new Error('Invalid movie name');
@@ -579,7 +588,7 @@ export async function playMovie(movieName, quality) {
   }
 
   const sourceStat = await stat(moviePath);
-  const effectiveQuality = quality || DEFAULT_QUALITY;
+  const effectiveQuality = HQ_ONLY ? DEFAULT_QUALITY : (quality || DEFAULT_QUALITY);
   currentQuality = effectiveQuality;
   const streamPath = getStreamPath(movieName, effectiveQuality);
 

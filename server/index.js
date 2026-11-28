@@ -12,6 +12,7 @@ import {
   getMusicDir,
   getStreamDir,
   getStreamPath,
+  getAvailableMasterQuality,
   ensureAudioTrack,
   initCache,
   remuxForTracks,
@@ -332,14 +333,15 @@ app.get('/api/stream-file/:movie/:quality', async (req, res) => {
 
   const audioIdx = parseInt(req.query.audio) || 0;
   const subIdx = req.query.sub !== undefined ? parseInt(req.query.sub) : -1;
+  const sourceQuality = getAvailableMasterQuality(movieName, quality) || quality;
 
   try {
-    const filePath = await remuxForTracks(movieName, quality, audioIdx, subIdx);
+    const filePath = await remuxForTracks(movieName, sourceQuality, audioIdx, subIdx);
     res.sendFile(filePath);
   } catch (err) {
     logger.error(`Remux failed: ${err.message}`);
     try {
-      const fallback = getStreamPath(movieName, quality);
+      const fallback = getStreamPath(movieName, sourceQuality);
       if (existsSync(fallback)) {
         return res.sendFile(fallback);
       }
@@ -384,13 +386,14 @@ app.get('/api/audio/:movie/:quality/:index', async (req, res) => {
   if (!isValidQuality(quality)) return res.status(400).json({ error: 'Invalid quality' });
   if (!Number.isInteger(index) || index < 0) return res.status(400).json({ error: 'Invalid track index' });
 
-  const outDir = safeJoin(AUDIO_EXTRACT_DIR, movieName, quality);
+  const sourceQuality = getAvailableMasterQuality(movieName, quality) || quality;
+  const outDir = safeJoin(AUDIO_EXTRACT_DIR, movieName, sourceQuality);
   const outPath = safeJoin(outDir, `track_${index}.m4a`);
 
   if (!existsSync(outPath)) {
     try {
-      await waitForFile(getStreamPath(movieName, quality));
-      await ensureAudioTrack(movieName, quality, index);
+      await waitForFile(getStreamPath(movieName, sourceQuality));
+      await ensureAudioTrack(movieName, sourceQuality, index);
     } catch (err) {
       logger.error(`Audio extract failed: ${err.message}`);
       return res.status(500).json({ error: 'Failed to extract audio' });
@@ -414,7 +417,8 @@ app.get('/api/subs/:movie/:quality/:index', async (req, res) => {
   if (!isValidQuality(quality)) return res.status(400).json({ error: 'Invalid quality' });
   if (!Number.isInteger(index) || index < 0) return res.status(400).json({ error: 'Invalid track index' });
 
-  const outDir = safeJoin(SUB_EXTRACT_DIR, movieName, quality);
+  const sourceQuality = getAvailableMasterQuality(movieName, quality) || quality;
+  const outDir = safeJoin(SUB_EXTRACT_DIR, movieName, sourceQuality);
   const outPath = safeJoin(outDir, `track_${index}.vtt`);
 
   if (!existsSync(outPath)) {
@@ -433,7 +437,7 @@ app.get('/api/subs/:movie/:quality/:index', async (req, res) => {
       mkdirSync(outDir, { recursive: true });
       const tmpPath = `${outPath}.tmp.vtt`;
       try { unlinkSync(tmpPath); } catch {}
-      const src = getStreamPath(movieName, quality);
+      const src = getStreamPath(movieName, sourceQuality);
       try {
         await waitForFile(src);
         await execFileAsync('ffmpeg', ['-y', '-i', src, '-map', `0:s:${index}`, tmpPath]);
