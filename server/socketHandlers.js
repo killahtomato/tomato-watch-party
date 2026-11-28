@@ -184,6 +184,7 @@ export function setupSocketHandlers(io) {
         resumePolicy: getResumePolicy(),
         restoredAt: getRestoredAt(),
         chatHistory: state.chatHistory,
+        reactionsEnabled: state.reactionsEnabled,
         viewerCount: state.users.size,
       });
 

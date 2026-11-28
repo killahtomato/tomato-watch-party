@@ -333,6 +333,7 @@ export default function App() {
           {isHost && (webState?.web ? (
             <WebHostControls
               emit={emit}
+              on={on}
               webState={webState}
               seekRef={seekRef}
               playRef={playRef}

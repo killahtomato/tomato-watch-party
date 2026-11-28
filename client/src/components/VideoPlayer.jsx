@@ -62,7 +62,7 @@ export default function VideoPlayer({ userName, isHost, emit, on, sessionData, o
   const [isMuted, setIsMuted] = useState(false);
   const [volume, setVolume] = useState(1);
   const [splattering, setSplattering] = useState({});
-  const [reactionsEnabled, setReactionsEnabled] = useState(true);
+  const [reactionsEnabled, setReactionsEnabled] = useState(sessionData?.reactionsEnabled ?? true);
   const [audioFallback, setAudioFallback] = useState(false);
   const [reactions, setReactions] = useState([]);
   const [movieEnded, setMovieEnded] = useState(false);
@@ -221,7 +221,8 @@ export default function VideoPlayer({ userName, isHost, emit, on, sessionData, o
 
   useEffect(() => {
     if (!playbackState?.movie) return;
-    fetch(`/api/movie/${encodeURIComponent(playbackState.movie)}/tracks`)
+    const controller = new AbortController();
+    fetch(`/api/movie/${encodeURIComponent(playbackState.movie)}/tracks`, { signal: controller.signal })
       .then(r => r.json())
       .then(data => {
         setTrackInfo(data);
@@ -238,6 +239,7 @@ export default function VideoPlayer({ userName, isHost, emit, on, sessionData, o
         }
       })
       .catch(() => {});
+    return () => controller.abort();
   }, [playbackState?.movie]);
 
   useEffect(() => {
@@ -314,12 +316,18 @@ export default function VideoPlayer({ userName, isHost, emit, on, sessionData, o
       return;
     }
     const track = trackInfo.subs[selectedSubtitle];
-    if (!track) return;
+    if (!track) {
+      setSubEntries([]);
+      setCurrentSubText('');
+      return;
+    }
 
-    fetch(`/api/subs/${encodeURIComponent(playbackState.movie)}/${currentQuality}/${selectedSubtitle}`)
+    const controller = new AbortController();
+    fetch(`/api/subs/${encodeURIComponent(playbackState.movie)}/${currentQuality}/${selectedSubtitle}`, { signal: controller.signal })
       .then(r => r.text())
       .then(text => setSubEntries(parseVtt(text)))
       .catch(() => setSubEntries([]));
+    return () => controller.abort();
   }, [selectedSubtitle, playbackState?.movie, currentQuality, trackInfo, settings.showSubtitles]);
 
   useEffect(() => {
@@ -372,6 +380,12 @@ export default function VideoPlayer({ userName, isHost, emit, on, sessionData, o
     });
     return () => { unsubForce?.(); unsubQualityChange?.(); };
   }, [on, isHost, addToast]);
+
+  useEffect(() => {
+    if (!on) return;
+    const unsubReactions = on('reactions:enabled', setReactionsEnabled);
+    return () => { unsubReactions?.(); };
+  }, [on]);
 
   useEffect(() => {
     const handlePlaybackUpdate = (state) => {

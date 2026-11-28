@@ -5,19 +5,23 @@ const SYSTEM_TTL_MS = 3500;
 
 function seedMessages(initial) {
   const list = Array.isArray(initial) ? initial : [];
-  const timers = {};
   const now = Date.now();
-  const visible = list.filter((msg) => {
-    if (!msg || msg.type !== 'system') return true;
-    return now - Number(msg.timestamp || 0) < SYSTEM_TTL_MS;
-  });
-  for (const msg of visible) {
-    if (msg.type === 'system') {
-      const remaining = SYSTEM_TTL_MS - (now - Number(msg.timestamp || 0));
-      timers[msg.id] = setTimeout(() => removeMessage(msg.id), Math.max(0, remaining));
+  const messages = [];
+  const pending = [];
+
+  for (const msg of list) {
+    if (!msg) continue;
+    if (msg.type !== 'system') {
+      messages.push(msg);
+      continue;
     }
+    const remaining = SYSTEM_TTL_MS - (now - Number(msg.timestamp || 0));
+    if (remaining <= 0) continue;
+    messages.push(msg);
+    pending.push({ id: msg.id, delay: remaining });
   }
-  return { messages: visible, timers };
+
+  return { messages, pending };
 }
 
 function removeMessage(setMessages, timers, id) {
@@ -32,10 +36,26 @@ function removeMessage(setMessages, timers, id) {
 export function useChatHistory({ on, initialHistory } = {}) {
   const seeded = useRef(null);
   if (seeded.current === null) {
-    seeded.current = seedMessages(initialHistory).messages;
+    seeded.current = seedMessages(initialHistory);
   }
-  const [messages, setMessages] = useState(seeded.current);
+  const [messages, setMessages] = useState(seeded.current.messages);
   const timers = useRef({});
+
+  const schedule = useCallback((pending = []) => {
+    Object.values(timers.current).forEach(clearTimeout);
+    timers.current = {};
+    for (const item of pending) {
+      timers.current[item.id] = setTimeout(() => removeMessage(setMessages, timers, item.id), item.delay);
+    }
+  }, []);
+
+  useEffect(() => {
+    schedule(seeded.current.pending);
+    return () => {
+      Object.values(timers.current).forEach(clearTimeout);
+      timers.current = {};
+    };
+  }, [schedule]);
 
   useEffect(() => {
     if (!on) return undefined;
@@ -52,20 +72,17 @@ export function useChatHistory({ on, initialHistory } = {}) {
     });
 
     const unsubJoined = on('joined', (data) => {
-      const history = Array.isArray(data?.chatHistory) ? data.chatHistory : [];
-      Object.values(timers.current).forEach(clearTimeout);
-      timers.current = {};
-      setMessages(seedMessages(history).messages);
+      const history = seedMessages(Array.isArray(data?.chatHistory) ? data.chatHistory : []);
+      setMessages(history.messages);
+      schedule(history.pending);
     });
 
     return () => {
       unsubMessage?.();
       unsubSystem?.();
       unsubJoined?.();
-      Object.values(timers.current).forEach(clearTimeout);
-      timers.current = {};
     };
-  }, [on]);
+  }, [on, schedule]);
 
   const sendMessage = useCallback((text, emit) => {
     const value = String(text ?? '').trim().slice(0, 500);

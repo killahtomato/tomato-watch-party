@@ -90,7 +90,8 @@ export default function DJRoom({ emit, on, sessionData, userName, unlocked, isAc
       if (!audio || !activeRef.current || !state.track) return;
       if (state.track !== playbackRef.current.track) return;
       const diff = Math.abs(audio.currentTime - state.currentTime);
-      if (diff > 2 && audio.readyState >= 2) {
+      const threshold = state.forceResync ? 0.1 : 2;
+      if (diff > threshold && audio.readyState >= 2) {
         audio.currentTime = state.currentTime;
       }
       if (state.isPlaying && audio.paused && unlockedRef.current) {

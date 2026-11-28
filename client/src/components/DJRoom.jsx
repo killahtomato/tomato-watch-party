@@ -23,7 +23,7 @@ export default function DJRoom({ emit, on, sessionData, isDJ, onDJLogin, isActiv
   const [playbackState, setPlaybackState] = useState({ track: null, isPlaying: false, currentTime: 0 });
   const [dragTime, setDragTime] = useState(null);
   const [reactions, setReactions] = useState([]);
-  const [reactionsEnabled, setReactionsEnabled] = useState(true);
+  const [reactionsEnabled, setReactionsEnabled] = useState(sessionData?.reactionsEnabled ?? true);
   const [trackListOpen, setTrackListOpen] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [volume, setVolume] = useState(1);

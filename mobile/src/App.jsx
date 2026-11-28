@@ -115,9 +115,9 @@ export default function App() {
     if (joining) return;
     setJoining(true);
     pendingNameRef.current = name;
-    lastJoinRef.current = { name };
-    emit('join', { name });
-  }, [emit, joining]);
+    lastJoinRef.current = { name, room };
+    emit('join', { name, room });
+  }, [emit, joining, room]);
 
   const handleSwitchRoom = useCallback((nextRoom) => {
     if (nextRoom === room) return;
@@ -214,7 +214,7 @@ export default function App() {
         </div>
       </main>
 
-      <ActionBar room={room} on={on} emit={emit} />
+      <ActionBar room={room} on={on} emit={emit} initialReactionsEnabled={sessionData?.reactionsEnabled} />
 
       <ChatPanel
         open={chatOpen}

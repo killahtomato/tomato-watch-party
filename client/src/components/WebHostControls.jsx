@@ -12,7 +12,7 @@ function formatTime(seconds) {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-export default function WebHostControls({ emit, webState, seekRef, playRef, pauseRef, progress, movies = [], onReorderMovies, webPanelOpen, setWebPanelOpen, resumeOnStart = true, onResumePolicyChange, restoredAt }) {
+export default function WebHostControls({ emit, on, webState, seekRef, playRef, pauseRef, progress, movies = [], onReorderMovies, webPanelOpen, setWebPanelOpen, resumeOnStart = true, onResumePolicyChange, restoredAt }) {
   const [moviePanelOpen, setMoviePanelOpen] = useState(false);
   const [reactionsEnabled, setReactionsEnabled] = useState(true);
   const [dragPercent, setDragPercent] = useState(null);
@@ -112,6 +112,12 @@ export default function WebHostControls({ emit, webState, seekRef, playRef, paus
     creditsDoneRef.current = false;
     setEditSkips(false);
   }, [stream?.id, stream?.episodeKey]);
+
+  useEffect(() => {
+    if (!on) return;
+    const unsub = on('reactions:enabled', setReactionsEnabled);
+    return () => unsub?.();
+  }, [on]);
 
   useEffect(() => {
     if (isLive || !webState?.isPlaying) return;

@@ -1,5 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { isAnbyTheme } from '../utils/anby.js';
+import { getSettings } from '../utils/settings.js';
+
+const audioContexts = new WeakMap();
 
 function readAccent() {
   const value = getComputedStyle(document.documentElement).getPropertyValue('--accent');
@@ -31,12 +34,12 @@ export default function AudioVisualizer({ audioRef, isPlaying, unlocked = true, 
   const variantRef = useRef(variant);
   variantRef.current = variant;
   const accentRef = useRef(readAccent());
-  const themeRef = useRef(typeof document !== 'undefined' ? document.documentElement.dataset.theme : '');
+  const themeRef = useRef(typeof document !== 'undefined' ? getSettings().theme : '');
 
   useEffect(() => {
     const update = () => {
       accentRef.current = readAccent();
-      themeRef.current = document.documentElement.dataset.theme;
+      themeRef.current = getSettings().theme;
     };
     update();
     window.addEventListener('twp:settings', update);
@@ -48,12 +51,14 @@ export default function AudioVisualizer({ audioRef, isPlaying, unlocked = true, 
     const canvas = canvasRef.current;
     if (!audio || !canvas) return;
 
-    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const cached = audioContexts.get(audio);
+    const audioCtx = cached?.ctx || new (window.AudioContext || window.webkitAudioContext)();
+    const source = cached?.source || audioCtx.createMediaElementSource(audio);
+    if (!cached) audioContexts.set(audio, { ctx: audioCtx, source });
+
     const analyser = audioCtx.createAnalyser();
     analyser.fftSize = 256;
     analyser.smoothingTimeConstant = 0.8;
-
-    const source = audioCtx.createMediaElementSource(audio);
     source.connect(analyser);
     analyser.connect(audioCtx.destination);
 
@@ -168,7 +173,10 @@ export default function AudioVisualizer({ audioRef, isPlaying, unlocked = true, 
 
     return () => {
       cancelAnimationFrame(animRef.current);
-      audioCtx.close().catch(() => {});
+      if (!audio.isConnected) {
+        audioContexts.delete(audio);
+        audioCtx.close().catch(() => {});
+      }
     };
   }, [audioRef]);
 

@@ -100,13 +100,15 @@ export default function MovieRoom({ emit, on, sessionData, userName, unlocked, i
 
   useEffect(() => {
     if (!playbackState?.movie) return;
-    fetch(`/api/movie/${encodeURIComponent(playbackState.movie)}/tracks`)
+    const controller = new AbortController();
+    fetch(`/api/movie/${encodeURIComponent(playbackState.movie)}/tracks`, { signal: controller.signal })
       .then(r => r.json())
       .then(data => {
         setTrackInfo(data);
         setSubEntries([]);
       })
       .catch(() => {});
+    return () => controller.abort();
   }, [playbackState?.movie]);
 
   useEffect(() => {
@@ -119,10 +121,12 @@ export default function MovieRoom({ emit, on, sessionData, userName, unlocked, i
       setSubEntries([]);
       return;
     }
-    fetch(`/api/subs/${encodeURIComponent(playbackState.movie)}/${currentQuality}/${selectedSubtitle}`)
+    const controller = new AbortController();
+    fetch(`/api/subs/${encodeURIComponent(playbackState.movie)}/${currentQuality}/${selectedSubtitle}`, { signal: controller.signal })
       .then(r => r.text())
       .then(text => setSubEntries(parseVtt(text)))
       .catch(() => setSubEntries([]));
+    return () => controller.abort();
   }, [playbackState?.movie, currentQuality, selectedSubtitle, trackInfo, settings.showSubtitles]);
 
   useEffect(() => {
@@ -140,7 +144,8 @@ export default function MovieRoom({ emit, on, sessionData, userName, unlocked, i
       if (!video || !activeRef.current || state.transcoding || !state.movie) return;
       if (state.movie !== previousMovie) return;
       const diff = Math.abs(video.currentTime - state.currentTime);
-      if (diff > 2 && !seekingRef.current && video.readyState >= 2) {
+      const threshold = state.forceResync ? 0.1 : 2;
+      if (diff > threshold && !seekingRef.current && video.readyState >= 2) {
         video.currentTime = state.currentTime;
       }
       if (state.isPlaying && video.paused && unlockedRef.current) {

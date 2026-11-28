@@ -24,6 +24,12 @@ export default function HostControls({ emit, on, playbackPercent, seekRef, playR
     };
   }, [on]);
 
+  useEffect(() => {
+    if (!on) return;
+    const unsubReactions = on('reactions:enabled', setReactionsEnabled);
+    return () => { unsubReactions?.(); };
+  }, [on]);
+
   const handleResync = useCallback(() => {
     emit('host:resync', {});
   }, [emit]);

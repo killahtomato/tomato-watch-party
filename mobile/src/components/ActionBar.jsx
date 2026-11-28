@@ -5,13 +5,13 @@ import { reactionsFor } from '@client/utils/anby.js';
 const MOVIE_REACTIONS = ['👏', '😂', '😱', '❤️'];
 const DJ_REACTIONS = ['🍾', '💸', '❄️', '🤘'];
 
-export default function ActionBar({ room, on, emit }) {
+export default function ActionBar({ room, on, emit, initialReactionsEnabled }) {
   const settings = useSettings();
   const [throwState, setThrowState] = useState({
     tomato: { count: 0, resetAt: 0 },
     popcorn: { count: 0, resetAt: 0 },
   });
-  const [reactionsEnabled, setReactionsEnabled] = useState(true);
+  const [reactionsEnabled, setReactionsEnabled] = useState(initialReactionsEnabled ?? true);
 
   useEffect(() => {
     const unsubAck = on('throw:ack', (data) => {
