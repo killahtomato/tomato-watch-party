@@ -186,7 +186,7 @@ Use Cloudflare Tunnel to share your party with friends:
 ./twp-party --background # Background/daemonized
 ```
 
-The script installs dependencies if missing, starts the server, launches cloudflared, and prints a shareable `trycloudflare.com` URL.
+The script installs dependencies if missing, starts the server, launches cloudflared, and prints a shareable `trycloudflare.com` URL. The current URL is also written to `.twp-url`, and a background monitor restarts the server/tunnel and refreshes that file if either dies.
 
 The tunnel URL is public. Use a strong `HOST_PASSWORD`, keep `JWT_SECRET` secret, and avoid posting the URL publicly. For anything beyond a private party, put the tunnel behind Cloudflare Access or another access-control layer.
 

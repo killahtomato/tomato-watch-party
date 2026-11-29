@@ -48,3 +48,7 @@ cloudflared.log
 # Runtime PID files
 .twp-server.pid
 .twp-cloudflared.pid
+
+# Runtime tunnel URL
+.twp-url
+.twp-monitor.pid

@@ -8,13 +8,8 @@ if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
   echo "Usage: ./twp-party [--background]"
   echo "  Start the Tomato Watch Party server with a Cloudflare Tunnel."
   echo "  --background: daemonize and exit immediately"
-  echo "  Requires cloudflared: sudo pacman -S cloudflared"
+  echo "  The current share URL is written to .twp-url; the monitor keeps it alive."
   exit 0
-fi
-
-BACKGROUND=false
-if [[ "${1:-}" == "--background" || "${1:-}" == "-b" ]]; then
-  BACKGROUND=true
 fi
 
 cd "$(dirname "$0")"
@@ -28,6 +23,18 @@ fi
 
 PORT="${PORT:-3000}"
 LOG_FILE="${LOG_FILE:-server.log}"
+
+if [[ "${1:-}" == "--_monitor" ]]; then
+  while true; do
+    sleep 10
+    ./twp-monitor-once
+  done
+fi
+
+BACKGROUND=false
+if [[ "${1:-}" == "--background" || "${1:-}" == "-b" ]]; then
+  BACKGROUND=true
+fi
 
 if [ ! -d "server/node_modules" ]; then
   echo "Installing server dependencies..."
@@ -54,11 +61,36 @@ fi
 
 ./twp-kill >/dev/null 2>&1
 
-setsid node server/index.js >> "$LOG_FILE" 2>&1 < /dev/null &
-echo $! > .twp-server.pid
+start_server() {
+  setsid node server/index.js >> "$LOG_FILE" 2>&1 < /dev/null &
+  echo $! > .twp-server.pid
+}
+
+start_cloudflared() {
+  local old
+  old="$(cat .twp-cloudflared.pid 2>/dev/null || true)"
+  if [[ -n "$old" ]] && kill -0 "$old" 2>/dev/null; then
+    kill -TERM "$old" 2>/dev/null || true
+    sleep 1
+  fi
+  : > cloudflared.log
+  setsid cloudflared tunnel --url "http://127.0.0.1:${PORT}" >> cloudflared.log 2>&1 < /dev/null &
+  echo $! > .twp-cloudflared.pid
+  for _ in $(seq 1 20); do
+    sleep 1
+    local url
+    url="$(grep -o 'https://[^ ]*trycloudflare.com' cloudflared.log | head -1 || true)"
+    if [[ -n "$url" ]]; then
+      echo "$url" > .twp-url
+      return 0
+    fi
+  done
+  return 1
+}
+
+start_server
 
 echo "Server starting on http://localhost:${PORT}..."
-
 for _ in $(seq 1 30); do
   if curl -fsS -o /dev/null "http://127.0.0.1:${PORT}/" 2>/dev/null; then
     break
@@ -66,30 +98,32 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 
-nohup cloudflared tunnel --url "http://localhost:${PORT}" >> cloudflared.log 2>&1 &
-echo $! > .twp-cloudflared.pid
-echo "Cloudflare Tunnel starting..."
+start_cloudflared
+SHARE_URL="$(cat .twp-url 2>/dev/null || true)"
 
-sleep 5
-TUNNEL_URL=$(grep -o 'https://[^ ]*trycloudflare.com' cloudflared.log | head -1)
-
-if [ -n "$TUNNEL_URL" ]; then
+if [[ -n "$SHARE_URL" && "$SHARE_URL" == http* ]]; then
   echo ""
   echo "  Share this URL with your friends:"
-  echo "  ➜  $TUNNEL_URL"
+  echo "  ➜  $SHARE_URL"
   echo ""
   echo "  (Local: http://localhost:${PORT})"
   echo ""
 else
-  echo "  Tunnel starting... check cloudflared.log for the URL"
+  echo "  Tunnel starting... check .twp-url for the URL"
   echo ""
 fi
 
-if [ "$BACKGROUND" = true ]; then
-  echo "Running in background. Use ./twp-kill to stop."
+if [[ "$BACKGROUND" == true ]]; then
+  setsid "$0" --_monitor >/dev/null 2>&1 < /dev/null &
+  echo $! > .twp-monitor.pid
+  echo "Running in background. Current URL is in .twp-url. Use ./twp-kill to stop."
   exit 0
 fi
 
 echo "Press Ctrl+C to stop server and tunnel."
 trap './twp-kill >/dev/null 2>&1; exit 0' INT TERM
-while true; do sleep 1; done
+
+while true; do
+  sleep 10
+  ./twp-monitor-once
+done
