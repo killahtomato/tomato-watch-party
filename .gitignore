@@ -52,3 +52,4 @@ cloudflared.log
 # Runtime tunnel URL
 .twp-url
 .twp-monitor.pid
+.twp-last-restart
