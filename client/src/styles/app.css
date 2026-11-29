@@ -2799,6 +2799,42 @@ video::media-controls { display: none !important; }
   cursor: pointer;
 }
 
+.dj-breadcrumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.dj-crumb {
+  background: transparent;
+  border: 0;
+  padding: 2px 4px;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.dj-crumb:hover {
+  text-decoration: underline;
+}
+
+.dj-crumb-sep {
+  color: var(--text-dim);
+}
+
+.dj-folder .dj-folder-icon {
+  margin-right: 4px;
+}
+
+.dj-track-count {
+  margin-left: auto;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
 .dj-track-list {
   flex: 1;
   overflow-y: auto;

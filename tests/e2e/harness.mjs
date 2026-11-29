@@ -71,6 +71,12 @@ export async function makeFixtures(dirs) {
   if (!existsSync(join(seriesDir, 'episode.mp4'))) {
     copyFileSync(moviePath, join(seriesDir, 'episode.mp4'));
   }
+
+  const albumDir = join(dirs.music, 'Album');
+  mkdirSync(albumDir, { recursive: true });
+  if (!existsSync(join(albumDir, 'song.wav'))) {
+    copyFileSync(musicPath, join(albumDir, 'song.wav'));
+  }
   return { moviePath, musicPath };
 }
 

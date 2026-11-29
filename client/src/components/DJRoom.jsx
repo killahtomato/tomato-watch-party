@@ -9,6 +9,32 @@ import { reactionsFor } from '../utils/anby.js';
 
 const DJ_REACTION_EMOJIS = ['🍾', '💸', '❄️', '🤘'];
 
+function getDirEntries(list, dir) {
+  const prefix = dir ? `${dir}/` : '';
+  const folders = new Map();
+  const local = [];
+
+  for (const track of list) {
+    const name = track.name;
+    if (!name.startsWith(prefix)) continue;
+    const rest = name.slice(prefix.length);
+    const slash = rest.indexOf('/');
+    if (slash === -1) {
+      local.push(track);
+    } else {
+      const folderName = rest.slice(0, slash);
+      const path = `${prefix}${folderName}`;
+      if (!folders.has(path)) folders.set(path, { name: folderName, path, count: 0 });
+      folders.get(path).count += 1;
+    }
+  }
+
+  return {
+    folders: [...folders.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    tracks: local,
+  };
+}
+
 export default function DJRoom({ emit, on, sessionData, isDJ, onDJLogin, isActive = true, seekRef, playRef, pauseRef, onSeekPercent, onPercentUpdate, playbackPercent = 0, resumeOnStart = true, onResumePolicyChange, restoredAt }) {
   const audioRef = useRef(null);
   const preloadRef = useRef(null);
@@ -40,6 +66,7 @@ export default function DJRoom({ emit, on, sessionData, isDJ, onDJLogin, isActiv
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState('name');
   const [groupByAlbum, setGroupByAlbum] = useState(false);
+  const [browseDir, setBrowseDir] = useState('');
 
   const tracksRef = useRef(tracks);
   tracksRef.current = tracks;
@@ -48,8 +75,11 @@ export default function DJRoom({ emit, on, sessionData, isDJ, onDJLogin, isActiv
   const modeRef = useRef({ shuffle: false, repeat: 'all' });
   modeRef.current = { shuffle: playbackState.shuffle, repeat: playbackState.repeat };
 
-  const isPlainList = !query.trim() && sortBy === 'name' && !groupByAlbum;
-  const visibleTracks = isPlainList ? tracks : sortTracks(filterTracks(tracks, query), sortBy);
+  const searching = query.trim().length > 0;
+  const { folders, tracks: dirTracks } = getDirEntries(tracks, browseDir);
+  const baseTracks = searching ? tracks : dirTracks;
+  const isPlainList = !searching && sortBy === 'name' && !groupByAlbum && !browseDir;
+  const visibleTracks = isPlainList ? baseTracks : sortTracks(filterTracks(baseTracks, query), sortBy);
   const trackGroups = groupByAlbum ? groupTracksByAlbum(visibleTracks) : null;
 
   const trackUrl = playbackState.track
@@ -554,9 +584,22 @@ export default function DJRoom({ emit, on, sessionData, isDJ, onDJLogin, isActiv
 
       <div className="dj-sidebar">
         <div className="dj-sidebar-header">
-          <h4>Tracks ({tracks.length})</h4>
+          <h4>Tracks ({searching ? tracks.length : dirTracks.length})</h4>
           <button onClick={handleRefreshTracks} title="Refresh track list">↻</button>
         </div>
+        {browseDir && (
+          <div className="dj-breadcrumbs">
+            <button className="dj-crumb" onClick={() => setBrowseDir('')}>Music</button>
+            {browseDir.split('/').map((segment, index, arr) => (
+              <span key={index}>
+                <span className="dj-crumb-sep">›</span>
+                <button className="dj-crumb" onClick={() => setBrowseDir(arr.slice(0, index + 1).join('/'))}>
+                  {segment}
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
         <div className="dj-track-controls">
           <input
             type="search"
@@ -587,6 +630,20 @@ export default function DJRoom({ emit, on, sessionData, isDJ, onDJLogin, isActiv
         <div className="dj-track-list">
           {tracks.length === 0 && <p className="dj-no-tracks">No audio files found</p>}
           {tracks.length > 0 && visibleTracks.length === 0 && <p className="dj-no-tracks">No matching tracks</p>}
+          {!searching && folders.map((folder) => (
+            <button
+              key={folder.path}
+              className="dj-track dj-folder"
+              onClick={() => { setQuery(''); setBrowseDir(folder.path); }}
+              title={`Open ${folder.name}`}
+            >
+              <span className="dj-folder-icon">📁</span>
+              <span className="dj-track-text">
+                <span className="dj-track-name">{folder.name}</span>
+              </span>
+              <span className="dj-track-count">{folder.count}</span>
+            </button>
+          ))}
           {trackGroups
             ? trackGroups.map(group => (
               <div key={group.album} className="dj-track-group">

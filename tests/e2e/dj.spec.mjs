@@ -7,7 +7,7 @@ test('DJ can start a track from the track list', async ({ page }) => {
   await page.locator('.room-switcher .room-btn').nth(1).click();
   await expect(page.locator('.dj-room')).toBeVisible();
 
-  const firstTrack = page.locator('.dj-track').first();
+  const firstTrack = page.locator('.dj-track:not(.dj-folder)').first();
   await expect(firstTrack).toBeVisible();
   await firstTrack.click();
 
