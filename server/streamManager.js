@@ -267,7 +267,7 @@ export async function verifyPlayable(filePath) {
 
 const audioExtractInflight = new Map();
 
-async function probeAudioCountForPath(filePath) {
+export async function probeAudioCountForPath(filePath) {
   try {
     const { stdout } = await execFileAsync(
       'ffprobe',
@@ -277,6 +277,61 @@ async function probeAudioCountForPath(filePath) {
   } catch {
     return 0;
   }
+}
+
+export async function probeAudioBitrateForTrack(filePath, index) {
+  try {
+    const { stdout } = await execFileAsync(
+      'ffprobe',
+      ['-v', 'error', '-select_streams', `a:${index}`, '-show_entries', 'stream=bit_rate', '-of', 'default=noprint_wrappers=1:nokey=1', filePath]
+    );
+    const value = parseInt(stdout.trim(), 10);
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function matchAudioBitrate(bitsPerSecond) {
+  if (!bitsPerSecond || bitsPerSecond <= 0) return '192k';
+  const capped = Math.min(bitsPerSecond, 256000);
+  const floored = Math.max(capped, 96000);
+  return `${Math.round(floored / 1000)}k`;
+}
+
+export async function probeVideoInfo(filePath) {
+  try {
+    const { stdout } = await execFileAsync(
+      'ffprobe',
+      ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,width,height', '-of', 'default=noprint_wrappers=1', filePath]
+    );
+    const values = {};
+    for (const line of stdout.trim().split(/\r?\n/)) {
+      const [key, value] = line.split('=');
+      if (key && value) values[key] = value;
+    }
+    return { codec: values.codec_name || '', width: parseInt(values.width, 10) || 0, height: parseInt(values.height, 10) || 0 };
+  } catch {
+    return { codec: '', width: 0, height: 0 };
+  }
+}
+
+export async function buildAudioRemuxArgs(inputPath, outputPath) {
+  const args = ['-i', inputPath, '-map', '0:v:0'];
+  const audioCount = await probeAudioCountForPath(inputPath);
+  if (audioCount > 0) {
+    args.push('-map', '0:a');
+    const bitrate = matchAudioBitrate(await probeAudioBitrateForTrack(inputPath, 0));
+    args.push('-c:v', 'copy', '-c:a', 'aac', '-b:a', bitrate);
+  } else {
+    args.push('-c:v', 'copy');
+  }
+  const subs = await probeSubtitleCodecs(inputPath);
+  if (subs.filter((codec) => !IMAGE_SUB_CODECS.has(codec)).length > 0) {
+    args.push('-map', '0:s?', '-c:s', 'mov_text');
+  }
+  args.push('-movflags', '+faststart', '-y', outputPath);
+  return args;
 }
 
 export async function probeAudioTrackCount(movieName, quality) {
@@ -827,6 +882,37 @@ export async function playMovie(movieName, quality) {
       renameSync(copyTmpPath, streamPath);
     } catch (err) {
       try { unlinkSync(copyTmpPath); } catch {}
+      throw err;
+    }
+    saveMeta(streamPath, sourceStat, true);
+    currentMovie = movieName;
+    resetPlaybackState();
+    currentDuration = await probeDuration(moviePath);
+    prewarmAudioTracks(movieName, effectiveQuality);
+    return getPlaybackState();
+  }
+
+  const videoInfo = await probeVideoInfo(moviePath);
+  const fastRemux = HQ_ONLY
+    && effectiveQuality === DEFAULT_QUALITY
+    && videoInfo.codec === 'h264'
+    && videoInfo.width > 0 && videoInfo.height > 0
+    && videoInfo.width <= 1920 && videoInfo.height <= 1080
+    && !(await isBrowserCompatible(moviePath));
+
+  if (fastRemux) {
+    ensureDiskSpace(sourceStat.size * 1.1);
+    clearDerivatives(movieName);
+    logger.info(`Fast remux: ${movieName} (${effectiveQuality})`);
+    const tmpPath = `${streamPath}.tmp-remux-${++transcodeSeq}.mp4`;
+    try { unlinkSync(tmpPath); } catch {}
+    try {
+      await execFileAsync('ffmpeg', await buildAudioRemuxArgs(moviePath, tmpPath));
+      if (!(await verifyPlayable(tmpPath))) throw new Error('remuxed file failed validation');
+      try { unlinkSync(streamPath); } catch {}
+      renameSync(tmpPath, streamPath);
+    } catch (err) {
+      try { unlinkSync(tmpPath); } catch {}
       throw err;
     }
     saveMeta(streamPath, sourceStat, true);

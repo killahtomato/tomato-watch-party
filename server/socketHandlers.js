@@ -569,11 +569,12 @@ export function setupSocketHandlers(io) {
       callback?.({ success: true, skip: getWebState().web?.skip ?? null });
     });
 
-    socket.on('web:ended', (_data, callback) => {
+    socket.on('web:ended', (data, callback) => {
       if (!isHostSocket(socket, 'movie')) return callback?.({ error: 'Unauthorized' });
       const state = endWeb();
-      broadcastToRoom(io, 'movie', 'web:playbackUpdate', { ...state, stopped: true }, true);
-      callback?.({ success: true, state: { ...state, stopped: true } });
+      const stopped = Boolean(data?.stopped);
+      broadcastToRoom(io, 'movie', 'web:playbackUpdate', stopped ? { ...state, stopped: true } : state, true);
+      callback?.({ success: true, state });
     });
 
     socket.on('web:resync', (_data, callback) => {

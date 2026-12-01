@@ -20,10 +20,10 @@ if (process.argv.includes("--help") || process.argv.includes("-h")) {
   process.exit(0);
 }
 
-import { getMovieDir, getStreamDirBase, isBrowserCompatible, verifyPlayable, ensureAudioTrack, probeAudioTrackCount, movieKey } from "./server/streamManager.js";
+import { getMovieDir, getStreamDirBase, isBrowserCompatible, verifyPlayable, ensureAudioTrack, probeAudioTrackCount, movieKey, probeVideoInfo, buildAudioRemuxArgs } from "./server/streamManager.js";
 import { stat } from "fs/promises";
 import { dirname, join, relative, sep } from "path";
-import { existsSync, readFileSync, readdirSync, writeFileSync, statfsSync, mkdirSync, copyFileSync, unlinkSync } from "fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync, statfsSync, mkdirSync, copyFileSync, unlinkSync, renameSync } from "fs";
 import { execFile, spawn } from "child_process";
 import { promisify } from "util";
 
@@ -297,6 +297,7 @@ async function main() {
 
     const fileStat = await stat(filePath);
     const videoSize = await probeVideoSize(filePath);
+    const videoInfo = await probeVideoInfo(filePath);
 
     const subCodecs = await probeSubtitleCodecs(filePath);
     const audioInfo = await probeAudioCodecs(filePath);
@@ -340,6 +341,7 @@ async function main() {
       subTracks: subCodecs.length,
       videoWidth: videoSize.width,
       videoHeight: videoSize.height,
+      videoInfo,
       includeSubs,
       hasImageSubs,
       fileStat,
@@ -420,6 +422,27 @@ async function main() {
           writeMeta(outputPath, movie.fileStat);
           const elapsed = ((Date.now() - startTime) / 1000).toFixed(0);
           console.log(`    ${GREEN}✓ ${quality}${RESET} ${DIM}(copied, ${elapsed}s)${RESET}`);
+          continue;
+        }
+
+        const canFastRemux = quality === "1080p"
+          && movie.videoInfo?.codec === "h264"
+          && movie.videoInfo.width > 0 && movie.videoInfo.height > 0
+          && movie.videoInfo.width <= 1920 && movie.videoInfo.height <= 1080;
+        if (canFastRemux) {
+          mkdirSync(dirname(outputPath), { recursive: true });
+          const tmpPath = `${outputPath}.tmp-remux.mp4`;
+          try { unlinkSync(tmpPath); } catch {}
+          await execFileAsync('ffmpeg', await buildAudioRemuxArgs(moviePath, tmpPath));
+          if (!await verifyPlayable(tmpPath)) {
+            try { unlinkSync(tmpPath); } catch {}
+            throw new Error('remuxed file failed validation');
+          }
+          try { unlinkSync(outputPath); } catch {}
+          renameSync(tmpPath, outputPath);
+          writeMeta(outputPath, movie.fileStat);
+          const elapsed = ((Date.now() - startTime) / 1000).toFixed(0);
+          console.log(`    ${GREEN}✓ ${quality}${RESET} ${DIM}(remuxed audio, ${elapsed}s)${RESET}`);
           continue;
         }
 

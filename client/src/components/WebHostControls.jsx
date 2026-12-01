@@ -47,7 +47,7 @@ export default function WebHostControls({ emit, on, webState, seekRef, playRef, 
 
   const handleStop = useCallback(() => {
     pauseRef?.current?.();
-    emit('web:ended', {});
+    emit('web:ended', { stopped: true });
   }, [pauseRef, emit]);
 
   const handleReactionsToggle = useCallback(() => {
