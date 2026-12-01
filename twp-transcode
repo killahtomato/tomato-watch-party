@@ -3,10 +3,11 @@ const HQONLY = ["1", "true", "yes", "on"].includes(String(process.env.HQONLY || 
 const QUALITIES = HQONLY ? ["1080p"] : ["1080p", "720p", "480p"];
 const AUDIO_ONLY = process.argv.includes("--audio-only");
 const PREWARM_AUDIO = AUDIO_ONLY || process.argv.includes("--prewarm-audio");
+const VIDEO_EXT = [".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv", ".wmv", ".m4v"];
 
 if (process.argv.includes("--help") || process.argv.includes("-h")) {
   console.log("Usage: twp-transcode");
-  console.log("  Batch transcode all movies in the movies folder.");
+  console.log("  Batch transcode all movies in the movies folder (including subfolders).");
   console.log("  Skips movies already fully transcoded (checks .meta.json cache).");
   console.log(`  Transcodes ${HQONLY ? "1080p only" : "all qualities: 1080p, 720p, 480p"}.`);
   console.log("  Preserves all audio tracks and converts text subtitles to mov_text.");
@@ -17,9 +18,9 @@ if (process.argv.includes("--help") || process.argv.includes("-h")) {
   process.exit(0);
 }
 
-import { getMovieDir, getStreamDirBase, isBrowserCompatible, verifyPlayable, ensureAudioTrack, probeAudioTrackCount } from "./server/streamManager.js";
+import { getMovieDir, getStreamDirBase, isBrowserCompatible, verifyPlayable, ensureAudioTrack, probeAudioTrackCount, movieKey } from "./server/streamManager.js";
 import { stat } from "fs/promises";
-import { dirname, join } from "path";
+import { dirname, join, relative, sep } from "path";
 import { existsSync, readFileSync, readdirSync, writeFileSync, statfsSync, mkdirSync, copyFileSync, unlinkSync } from "fs";
 import { execFile, spawn } from "child_process";
 import { promisify } from "util";
@@ -73,7 +74,7 @@ function estimateBytes(quality, duration) {
 }
 
 async function prewarmMovieAudio(movie, streamBase) {
-  const master = join(streamBase, movie.name, "1080p.mp4");
+  const master = join(streamBase, movieKey(movie.name), "1080p.mp4");
   if (!existsSync(master)) {
     console.log(`    ${DIM}no 1080p master yet — skipping audio${RESET}`);
     return false;
@@ -245,6 +246,29 @@ function writeMeta(outputPath, sourceStat) {
   }));
 }
 
+async function collectVideos(dir, base, out, depth = 0) {
+  if (depth > 6) return out;
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith(".")) continue;
+    const abs = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      await collectVideos(abs, base, out, depth + 1);
+    } else if (entry.isFile()) {
+      const ext = entry.name.lastIndexOf(".") > 0 ? entry.name.slice(entry.name.lastIndexOf(".")).toLowerCase() : "";
+      if (VIDEO_EXT.includes(ext)) {
+        out.push({ id: relative(base, abs).split(sep).join("/"), abs });
+      }
+    }
+  }
+  return out;
+}
+
 async function main() {
   console.log(`\n${BOLD}${CYAN}  🍅 Tomato Watch Party — Batch Transcoder${RESET}\n`);
   if (HQONLY) {
@@ -253,21 +277,17 @@ async function main() {
 
   const movieDir = getMovieDir();
   const streamBase = getStreamDirBase();
-  const VIDEO_EXT = [".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv", ".wmv", ".m4v"];
 
   let files;
   try {
-    files = readdirSync(movieDir);
+    files = await collectVideos(movieDir, movieDir, []);
   } catch {
     console.log(`  ${RED}Cannot read movie directory: ${movieDir}${RESET}`);
     process.exit(1);
   }
 
   let movies = [];
-  for (const file of files) {
-    const ext = file.lastIndexOf(".") > 0 ? file.slice(file.lastIndexOf(".")).toLowerCase() : "";
-    if (!VIDEO_EXT.includes(ext)) continue;
-    const filePath = join(movieDir, file);
+  for (const { id: file, abs: filePath } of files) {
     let duration = 0;
     try {
       duration = await probeDuration(filePath);
@@ -283,10 +303,11 @@ async function main() {
     const hasTextSubs = subCodecs.some(c => !IMAGE_SUB_CODECS.has(c));
     const includeSubs = hasTextSubs && !hasImageSubs;
 
+    const cacheDir = movieKey(file);
     let needsTranscode = false;
     let existingQualities = [];
     for (const q of QUALITIES) {
-      const sp = join(streamBase, file, q + ".mp4");
+      const sp = join(streamBase, cacheDir, q + ".mp4");
       const mp = sp + ".meta.json";
       if (!existsSync(sp) || !existsSync(mp)) {
         needsTranscode = true;
@@ -365,7 +386,7 @@ async function main() {
     const moviePath = join(movieDir, movie.name);
 
     for (const quality of QUALITIES) {
-      const outputPath = join(streamBase, movie.name, quality + ".mp4");
+      const outputPath = join(streamBase, movieKey(movie.name), quality + ".mp4");
       const existing = movie.existingQualities.includes(quality);
 
       if (existing) {

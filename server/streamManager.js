@@ -777,8 +777,8 @@ export async function playMovie(movieName, quality) {
     logger.info(`Cache hit: ${movieName}`);
     stopTranscoding();
     currentMovie = movieName;
-    currentDuration = await probeDuration(moviePath);
     resetPlaybackKeepCache();
+    currentDuration = await probeDuration(moviePath);
     deriveQualitiesInBackground(movieName, streamPath);
     prewarmAudioTracks(movieName, effectiveQuality);
     return getPlaybackState();
@@ -808,8 +808,8 @@ export async function playMovie(movieName, quality) {
     }
     saveMeta(streamPath, sourceStat, true);
     currentMovie = movieName;
-    currentDuration = await probeDuration(moviePath);
     resetPlaybackState();
+    currentDuration = await probeDuration(moviePath);
     prewarmAudioTracks(movieName, effectiveQuality);
     return getPlaybackState();
   }

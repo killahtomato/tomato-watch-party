@@ -20,4 +20,8 @@ test('movie library browses folders and their contents', async ({ page }) => {
   await page.locator('.movie-folder').filter({ hasText: 'Series' }).click();
   await expect(page.locator('.movie-breadcrumbs')).toBeVisible();
   await expect(page.locator('.movie-item').filter({ hasText: 'episode' })).toBeVisible();
+
+  await page.locator('.movie-item').filter({ hasText: 'episode' }).click();
+  await expect(page.locator('.video-player video')).toBeVisible();
+  await expect(page.locator('.host-controls .seek-bar')).toBeVisible();
 });
