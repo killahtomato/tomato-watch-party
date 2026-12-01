@@ -295,7 +295,14 @@ export async function ensureAudioTrack(movieName, quality, index) {
     const tmpPath = `${outPath}.tmp.m4a`;
     try { unlinkSync(tmpPath); } catch {}
     try {
-      await execFileAsync('ffmpeg', ['-y', '-i', src, '-map', `0:a:${index}`, '-c:a', 'copy', tmpPath]);
+      await execFileAsync('ffmpeg', [
+        '-y', '-i', src,
+        '-map', `0:a:${index}`,
+        ...((await probeAudioCodecForTrack(src, index)) === 'aac'
+          ? ['-c:a', 'copy']
+          : ['-c:a', 'aac', '-b:a', '192k']),
+        tmpPath,
+      ]);
       renameSync(tmpPath, outPath);
     } catch (err) {
       try { unlinkSync(tmpPath); } catch {}
@@ -456,11 +463,15 @@ export async function remuxForTracks(movieName, quality, audioIdx, subIdx) {
     if (subIdx >= 0) {
       args.push('-map', `0:s:${subIdx}`);
     }
-    args.push(
-      '-c', 'copy',
-      '-movflags', '+faststart',
-      '-y', tmpPath
-    );
+    const copyAudio = (await probeAudioCodecForTrack(src, audioIdx)) === 'aac';
+    args.push('-c:v', 'copy');
+    if (copyAudio) {
+      args.push('-c:a', 'copy');
+    } else {
+      args.push('-c:a', 'aac', '-b:a', '192k');
+    }
+    if (subIdx >= 0) args.push('-c:s', 'copy');
+    args.push('-movflags', '+faststart', '-y', tmpPath);
 
     try {
       await new Promise((resolve, reject) => {
@@ -517,6 +528,18 @@ async function probeSubtitleCodecs(moviePath) {
     return stdout.trim().split(/\r?\n/).map((codec) => codec.trim()).filter(Boolean);
   } catch {
     return [];
+  }
+}
+
+async function probeAudioCodecForTrack(filePath, index) {
+  try {
+    const { stdout } = await execFileAsync(
+      'ffprobe',
+      ['-v', 'error', '-select_streams', `a:${index}`, '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', filePath]
+    );
+    return stdout.trim();
+  } catch {
+    return '';
   }
 }
 

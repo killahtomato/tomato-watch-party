@@ -3,6 +3,7 @@ const HQONLY = ["1", "true", "yes", "on"].includes(String(process.env.HQONLY || 
 const QUALITIES = HQONLY ? ["1080p"] : ["1080p", "720p", "480p"];
 const AUDIO_ONLY = process.argv.includes("--audio-only");
 const PREWARM_AUDIO = AUDIO_ONLY || process.argv.includes("--prewarm-audio");
+const FORCE = process.argv.includes("--force");
 const VIDEO_EXT = [".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv", ".wmv", ".m4v"];
 
 if (process.argv.includes("--help") || process.argv.includes("-h")) {
@@ -15,6 +16,7 @@ if (process.argv.includes("--help") || process.argv.includes("-h")) {
   console.log("  Set HQONLY=1 (or pass --hqonly) to skip 720p/480p derivation.");
   console.log("  --prewarm-audio: also extract audio tracks for each movie's 1080p master.");
   console.log("  --audio-only: only (re)build cached audio tracks; no video transcoding.");
+  console.log("  --force: re-transcode even when a complete cache exists.");
   process.exit(0);
 }
 
@@ -326,6 +328,8 @@ async function main() {
       existingQualities.push(q);
     }
 
+    if (FORCE) needsTranscode = true;
+
     movies.push({
       name: file,
       duration,
@@ -387,7 +391,7 @@ async function main() {
 
     for (const quality of QUALITIES) {
       const outputPath = join(streamBase, movieKey(movie.name), quality + ".mp4");
-      const existing = movie.existingQualities.includes(quality);
+      const existing = FORCE ? false : movie.existingQualities.includes(quality);
 
       if (existing) {
         console.log(`    ${GREEN}✓ ${quality}${RESET} ${DIM}(already done)${RESET}`);
@@ -409,7 +413,7 @@ async function main() {
           && movie.videoHeight > 0
           && movie.videoWidth <= 1920
           && movie.videoHeight <= 1080;
-        if (isBrowserCompatible(moviePath) && fitsMaster) {
+        if ((await isBrowserCompatible(moviePath)) && fitsMaster) {
           mkdirSync(dirname(outputPath), { recursive: true });
           copyFileSync(moviePath, outputPath);
           if (!await verifyPlayable(outputPath)) throw new Error('copied file failed validation');
