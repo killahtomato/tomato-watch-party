@@ -5,8 +5,35 @@ import { issueStreamToken, verifyStreamToken } from './auth.js';
 import { logger } from './logger.js';
 
 const AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
-const FETCH_TIMEOUT_MS = Number(process.env.WEB_PROXY_TIMEOUT_MS || 30000);
+const FETCH_TIMEOUT_MS = Number(process.env.WEB_PROXY_TIMEOUT_MS || 60000);
+const FETCH_RETRIES = Math.max(0, Number(process.env.WEB_PROXY_RETRIES ?? 2) || 0);
+const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 const MAX_PLAYLIST_BYTES = 5 * 1024 * 1024;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function fetchWithRetry(current, headers) {
+  let lastError;
+  for (let attempt = 0; attempt <= FETCH_RETRIES; attempt++) {
+    try {
+      const response = await fetch(current, {
+        headers,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+      if (RETRYABLE_STATUS.has(response.status) && attempt < FETCH_RETRIES) {
+        try { response.body?.cancel(); } catch {}
+        await sleep(400 * (attempt + 1));
+        continue;
+      }
+      return response;
+    } catch (err) {
+      lastError = err;
+      if (attempt < FETCH_RETRIES) await sleep(400 * (attempt + 1));
+    }
+  }
+  throw lastError;
+}
 
 function sendError(res, status, message) {
   if (res.headersSent) return;
@@ -136,11 +163,7 @@ export async function fetchUpstream(url, decoded, range) {
     if (!(await isPublicHostname(currentUrl.hostname))) {
       throw new Error('target host is not allowed');
     }
-    const response = await fetch(current, {
-      headers,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
+    const response = await fetchWithRetry(current, headers);
     if (!REDIRECT_STATUSES.has(response.status)) return response;
 
     const location = response.headers.get('location');
