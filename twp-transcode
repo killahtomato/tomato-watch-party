@@ -20,10 +20,10 @@ if (process.argv.includes("--help") || process.argv.includes("-h")) {
   process.exit(0);
 }
 
-import { getMovieDir, getStreamDirBase, isBrowserCompatible, verifyPlayable, ensureAudioTrack, probeAudioTrackCount, movieKey, probeVideoInfo, buildAudioRemuxArgs } from "./server/streamManager.js";
+import { getMovieDir, getStreamDirBase, isBrowserCompatible, verifyPlayable, ensureAudioTrack, probeAudioTrackCount, movieKey, probeVideoInfo, buildAudioRemuxArgs, probeSubtitleStreams } from "./server/streamManager.js";
 import { stat } from "fs/promises";
 import { dirname, join, relative, sep } from "path";
-import { existsSync, readFileSync, readdirSync, writeFileSync, statfsSync, mkdirSync, copyFileSync, unlinkSync, renameSync } from "fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync, statfsSync, mkdirSync, copyFileSync, unlinkSync, renameSync, statSync } from "fs";
 import { execFile, spawn } from "child_process";
 import { promisify } from "util";
 
@@ -56,6 +56,39 @@ function formatSize(bytes) {
   if (bytes > 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
   if (bytes > 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(0)} MB`;
   return `${(bytes / 1024 ** 2).toFixed(0)} KB`;
+}
+
+function drawProgress(pct, note = "") {
+  clearLine();
+  process.stdout.write(`  ${pacmanBar(pct)} ${BOLD}${pct}%${RESET} ${DIM}${note}${RESET}`);
+}
+
+async function runRemuxWithProgress(args, tmpPath, targetBytes) {
+  const startedAt = Date.now();
+  return new Promise((resolve, reject) => {
+    const proc = spawn("ffmpeg", args);
+    const timer = setInterval(() => {
+      try {
+        const written = statSync(tmpPath).size;
+        const pct = Math.max(1, Math.min(99, Math.round((written / targetBytes) * 100)));
+        const elapsed = (Date.now() - startedAt) / 1000;
+        const remaining = pct > 0 ? Math.max(0, (elapsed / pct) * (100 - pct)) : 0;
+        drawProgress(pct, `${formatSize(written)} / ~${formatSize(targetBytes)} │ ${formatTime(remaining)} remaining`);
+      } catch {}
+    }, 800);
+
+    proc.on("exit", (code) => {
+      clearInterval(timer);
+      clearLine();
+      if (code === 0) resolve();
+      else reject(new Error(`FFmpeg exited with code ${code}`));
+    });
+    proc.on("error", (err) => {
+      clearInterval(timer);
+      clearLine();
+      reject(err);
+    });
+  });
 }
 
 function getFreeSpace(dir) {
@@ -176,9 +209,10 @@ async function transcodeQuality(moviePath, outputPath, quality, totalDuration, i
     "-map", "0:a",
   ];
 
-  if (includeSubs) {
-    args.push("-map", "0:s?");
-  }
+  const subStreams = includeSubs
+    ? (await probeSubtitleStreams(moviePath)).filter((stream) => !IMAGE_SUB_CODECS.has(stream.codec))
+    : [];
+  for (const stream of subStreams) args.push("-map", `0:${stream.index}`);
 
   args.push(
     "-vf", scaleFilter,
@@ -304,7 +338,7 @@ async function main() {
 
     const hasImageSubs = subCodecs.some(c => IMAGE_SUB_CODECS.has(c));
     const hasTextSubs = subCodecs.some(c => !IMAGE_SUB_CODECS.has(c));
-    const includeSubs = hasTextSubs && !hasImageSubs;
+    const includeSubs = hasTextSubs;
 
     const cacheDir = movieKey(file);
     let needsTranscode = false;
@@ -433,7 +467,8 @@ async function main() {
           mkdirSync(dirname(outputPath), { recursive: true });
           const tmpPath = `${outputPath}.tmp-remux.mp4`;
           try { unlinkSync(tmpPath); } catch {}
-          await execFileAsync('ffmpeg', await buildAudioRemuxArgs(moviePath, tmpPath));
+          const targetBytes = Math.round(movie.fileStat.size * 1.15);
+          await runRemuxWithProgress(await buildAudioRemuxArgs(moviePath, tmpPath), tmpPath, targetBytes);
           if (!await verifyPlayable(tmpPath)) {
             try { unlinkSync(tmpPath); } catch {}
             throw new Error('remuxed file failed validation');
