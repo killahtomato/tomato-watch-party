@@ -326,10 +326,9 @@ export async function buildAudioRemuxArgs(inputPath, outputPath) {
   } else {
     args.push('-c:v', 'copy');
   }
-  const subs = await probeSubtitleCodecs(inputPath);
-  if (subs.filter((codec) => !IMAGE_SUB_CODECS.has(codec)).length > 0) {
-    args.push('-map', '0:s?', '-c:s', 'mov_text');
-  }
+  const subs = (await probeSubtitleStreams(inputPath)).filter((stream) => !IMAGE_SUB_CODECS.has(stream.codec));
+  for (const stream of subs) args.push('-map', `0:${stream.index}`);
+  if (subs.length > 0) args.push('-c:s', 'mov_text');
   args.push('-movflags', '+faststart', '-y', outputPath);
   return args;
 }
@@ -574,13 +573,17 @@ export async function prewarmAudioTracks(movieName, quality) {
 
 const IMAGE_SUB_CODECS = new Set(['pgssub', 'dvd_subtitle', 'vobsub', 'dvb_subtitle', 'hdmv_pgs_subtitle']);
 
-async function probeSubtitleCodecs(moviePath) {
+export async function probeSubtitleStreams(filePath) {
   try {
     const { stdout } = await execFileAsync(
       'ffprobe',
-      ['-v', 'error', '-select_streams', 's', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', moviePath]
+      ['-v', 'error', '-select_streams', 's', '-show_entries', 'stream=index,codec_name', '-of', 'json', filePath]
     );
-    return stdout.trim().split(/\r?\n/).map((codec) => codec.trim()).filter(Boolean);
+    const data = JSON.parse(stdout || '{}');
+    return (data.streams || []).map((stream) => ({
+      index: Number(stream.index),
+      codec: String(stream.codec_name || ''),
+    })).filter((stream) => Number.isInteger(stream.index));
   } catch {
     return [];
   }
@@ -601,13 +604,13 @@ async function probeAudioCodecForTrack(filePath, index) {
 async function buildTranscodeArgs(moviePath, outputPath, quality) {
   const preset = QUALITY_PRESETS.find(q => q.quality === quality);
   const audioCount = await probeAudioCountForPath(moviePath);
-  const textSubs = (await probeSubtitleCodecs(moviePath)).filter((codec) => !IMAGE_SUB_CODECS.has(codec));
+  const textSubs = (await probeSubtitleStreams(moviePath)).filter((stream) => !IMAGE_SUB_CODECS.has(stream.codec));
 
   const args = ['-i', moviePath];
 
   args.push('-map', '0:v:0');
   if (audioCount > 0) args.push('-map', '0:a');
-  if (textSubs.length > 0) args.push('-map', '0:s?');
+  for (const stream of textSubs) args.push('-map', `0:${stream.index}`);
 
   const useVaapi = encoderConfig.encoder === 'h264_vaapi' && Boolean(encoderConfig.vaapiDevice);
   if (encoderConfig.hardware && encoderConfig.vaapiDevice) {
@@ -1084,7 +1087,7 @@ export async function deriveQualitiesInBackground(movieName, masterPath) {
   const moviePath = join(MOVIE_DIR, movieName);
   const duration = await probeDuration(moviePath);
   const masterAudioCount = await probeAudioCountForPath(masterPath);
-  const masterTextSubs = (await probeSubtitleCodecs(masterPath)).filter((codec) => !IMAGE_SUB_CODECS.has(codec));
+  const masterTextSubs = (await probeSubtitleStreams(masterPath)).filter((stream) => !IMAGE_SUB_CODECS.has(stream.codec));
 
   for (const preset of derivations) {
     const outputPath = getStreamPath(movieName, preset.quality);
@@ -1107,7 +1110,7 @@ export async function deriveQualitiesInBackground(movieName, masterPath) {
       '-i', masterPath,
       '-map', '0:v:0',
       ...(masterAudioCount > 0 ? ['-map', '0:a'] : []),
-      ...(masterTextSubs.length > 0 ? ['-map', '0:s?'] : []),
+      ...masterTextSubs.map((stream) => ['-map', `0:${stream.index}`]).flat(),
       '-vf', vaapi
         ? `scale_vaapi=w=${preset.width}:h=${preset.height}`
         : `scale=${preset.width}:${preset.height}`,
