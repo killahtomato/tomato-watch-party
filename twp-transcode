@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-const HQONLY = ["1", "true", "yes", "on"].includes(String(process.env.HQONLY || "").toLowerCase()) || process.argv.includes("--hqonly");
+const ARGV = process.argv.map((arg) => arg.toLowerCase());
+const HQONLY = ["1", "true", "yes", "on"].includes(String(process.env.HQONLY || "").toLowerCase()) || ARGV.includes("--hqonly") || ARGV.includes("-hqonly");
 const QUALITIES = HQONLY ? ["1080p"] : ["1080p", "720p", "480p"];
-const AUDIO_ONLY = process.argv.includes("--audio-only");
-const PREWARM_AUDIO = AUDIO_ONLY || process.argv.includes("--prewarm-audio");
-const FORCE = process.argv.includes("--force");
+const AUDIO_ONLY = ARGV.includes("--audio-only") || ARGV.includes("-audio-only");
+const PREWARM_AUDIO = AUDIO_ONLY || ARGV.includes("--prewarm-audio") || ARGV.includes("-prewarm-audio");
+const FORCE = ARGV.includes("--force") || ARGV.includes("-force");
 const VIDEO_EXT = [".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv", ".wmv", ".m4v"];
 
 if (process.argv.includes("--help") || process.argv.includes("-h")) {
