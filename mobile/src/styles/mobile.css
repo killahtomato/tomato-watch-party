@@ -551,6 +551,52 @@ select {
   opacity: 0.5;
 }
 
+.chat-msg.emoji-only .chat-text {
+  font-size: 30px;
+  line-height: 1.2;
+}
+
+.chat-composer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.chat-composer .chat-input {
+  flex: 1;
+  border-top: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.chat-emoji-btn {
+  flex: none;
+  width: 46px;
+  min-height: 46px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.chat-emoji-popover {
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 8px);
+  z-index: 60;
+  width: min(340px, calc(100vw - 24px));
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+}
+
 /* ---------- Visualizer ---------- */
 .audio-visualizer {
   position: absolute;

@@ -867,6 +867,11 @@ video::media-controls { display: none !important; }
   word-break: break-word;
 }
 
+.chat-msg.emoji-only .chat-text {
+  font-size: 30px;
+  line-height: 1.2;
+}
+
 .chat-input {
   display: flex;
   gap: 8px;
@@ -888,6 +893,54 @@ video::media-controls { display: none !important; }
 
 .chat-input button:hover:not(:disabled) {
   background: var(--border);
+}
+
+.chat-composer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding: 12px;
+}
+
+.chat-composer .chat-input {
+  flex: 1;
+  border-top: 0;
+  padding: 0;
+}
+
+.chat-emoji-btn {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-light);
+  color: var(--text);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.chat-emoji-btn:hover {
+  background: var(--border);
+}
+
+.chat-emoji-popover {
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 8px);
+  z-index: 60;
+  width: min(360px, calc(100vw - 24px));
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+}
+
+.chat-emoji-popover em-emoji-picker,
+.chat-emoji-popover [id^="emoji-mart"] {
+  width: 100% !important;
 }
 
 /* Host Login Button */

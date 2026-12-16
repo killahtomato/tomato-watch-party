@@ -1,8 +1,18 @@
 import { useState, useEffect, useRef } from 'react';
 
+function isEmojiOnly(text) {
+  const value = String(text || '').replace(/[\s\uFE0F\u200D]/g, '');
+  if (!value) return false;
+  return Array.from(value).every((ch) => /\p{Extended_Pictographic}/u.test(ch));
+}
+
 export default function Chat({ userName, messages, onSend }) {
   const [input, setInput] = useState('');
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [emojiMart, setEmojiMart] = useState(null);
   const scrollRef = useRef(null);
+  const inputRef = useRef(null);
+  const popoverRef = useRef(null);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -10,10 +20,55 @@ export default function Chat({ userName, messages, onSend }) {
     }
   }, [messages]);
 
+  useEffect(() => {
+    if (!pickerOpen || emojiMart) return undefined;
+    let cancelled = false;
+    Promise.all([import('@emoji-mart/react'), import('@emoji-mart/data')])
+      .then(([reactModule, dataModule]) => {
+        if (!cancelled) setEmojiMart({ Picker: reactModule.default, data: dataModule.default });
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [pickerOpen, emojiMart]);
+
+  useEffect(() => {
+    if (!pickerOpen) return undefined;
+    const onPointerDown = (e) => {
+      const inPopover = popoverRef.current && popoverRef.current.contains(e.target);
+      const onToggle = e.target.closest && e.target.closest('.chat-emoji-btn');
+      if (!inPopover && !onToggle) setPickerOpen(false);
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setPickerOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [pickerOpen]);
+
   const handleSend = (e) => {
     e.preventDefault();
     onSend(input);
     setInput('');
+  };
+
+  const insertEmoji = (emoji) => {
+    const native = emoji && emoji.native ? emoji.native : '';
+    if (!native) return;
+    const el = inputRef.current;
+    const start = el && Number.isInteger(el.selectionStart) ? el.selectionStart : input.length;
+    const end = el && Number.isInteger(el.selectionEnd) ? el.selectionEnd : input.length;
+    setInput(input.slice(0, start) + native + input.slice(end));
+    requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      const pos = start + native.length;
+      el.setSelectionRange(pos, pos);
+    });
+    setPickerOpen(false);
   };
 
   const formatTime = (ts) => {
@@ -43,7 +98,7 @@ export default function Chat({ userName, messages, onSend }) {
           return (
             <div
               key={msg.id}
-              className={`chat-msg${isSystem ? ' system' : ''}${isSelf && !isSystem ? ' self' : ''}`}
+              className={`chat-msg${isSystem ? ' system' : ''}${isSelf && !isSystem ? ' self' : ''}${!isSystem && isEmojiOnly(msg.text) ? ' emoji-only' : ''}`}
             >
               {isSystem ? (
                 <span className="chat-system-text">
@@ -64,19 +119,44 @@ export default function Chat({ userName, messages, onSend }) {
         })}
       </div>
 
-      <form className="chat-input" onSubmit={handleSend}>
-        <input
-          type="text"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Type a message..."
-          maxLength={500}
-          enterKeyHint="send"
-        />
-        <button type="submit" disabled={!input.trim()}>
-          Send
+      <div className="chat-composer">
+        <button
+          type="button"
+          className="chat-emoji-btn"
+          onClick={() => setPickerOpen((open) => !open)}
+          title="Emoji"
+          aria-label="Emoji"
+        >
+          🙂
         </button>
-      </form>
+        <form className="chat-input" onSubmit={handleSend}>
+          <input
+            ref={inputRef}
+            type="text"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Type a message..."
+            maxLength={500}
+            enterKeyHint="send"
+          />
+          <button type="submit" disabled={!input.trim()}>
+            Send
+          </button>
+        </form>
+        {pickerOpen && emojiMart && (
+          <div className="chat-emoji-popover" ref={popoverRef}>
+            <emojiMart.Picker
+              data={emojiMart.data}
+              onEmojiSelect={insertEmoji}
+              theme="auto"
+              set="native"
+              previewPosition="none"
+              perLine={9}
+              searchPosition="sticky"
+            />
+          </div>
+        )}
+      </div>
     </div>
   );
 }
