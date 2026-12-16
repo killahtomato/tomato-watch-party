@@ -153,6 +153,7 @@ export default function Chat({ userName, messages, onSend }) {
               previewPosition="none"
               perLine={9}
               searchPosition="sticky"
+              dynamicWidth
             />
           </div>
         )}
